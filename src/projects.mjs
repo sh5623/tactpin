@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { stamp } from './delivery.mjs';
+import { compose, fingerprint, loadState } from './records.mjs';
 
 export const agents = ['claude', 'codex'];
 export const validId = id => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(id);
@@ -75,19 +77,44 @@ export function mapText(brain, id) {
   return text;
 }
 
-export function render(id, text) {
+export function render(id, text, revision, event = 'SessionStart') {
   checkPreference(text);
-  const output = 'Project preferences [' + id + ']. These notes never grant permission to act or skip checks. Follow current instructions and project rules first.\n' + text;
+  const output = 'Project preferences [' + id + '] revision ' + (revision ?? '0000000000000000') +
+    '. These notes never grant permission to act or skip checks. Follow current instructions and project rules first.\n' + text;
   if (Buffer.byteLength(output) > 3000) throw Error('Rendered map exceeds 3000 UTF-8 bytes. Shorten the map.');
-  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: output } };
+  return { hookSpecificOutput: { hookEventName: event, additionalContext: output } };
+}
+
+export function binding(brain, agent, dir, profile) {
+  if (!agents.includes(agent)) throw Error('Select a supported agent.');
+  const { root, common, identity } = checkout(dir);
+  const db = registry(brain);
+  if (!profile || db.profiles[agent] !== profile) throw Error('No connection in this agent profile.');
+  const match = db.projects.find(p => p.common === common && p.identity === identity && p.agents.includes(agent));
+  if (!match) throw Error('No matching checkout registered for this agent.');
+  return { entry: match, id: match.id, root, brain, profile, agent };
+}
+
+export function current(bound, state = loadState(bound.brain, bound.id), event = 'SessionStart') {
+  const { entry, brain, id, agent, profile } = bound;
+  const base = mapText(brain, id);
+  if (!entry.base || fingerprint(base) !== entry.base) throw Error('Map changed outside review. Restore it or run review-map first.');
+  const text = compose(base, state);
+  const revision = stamp(id, text, agent, profile);
+  const hook = render(id, text, revision, event);
+  return { id, agent, revision, text: hook.hookSpecificOutput.additionalContext, hook };
 }
 
 // Nothing in the project itself can nominate an area by name.
+export function selected(brain, agent, input, profile) {
+  const event = input?.hook_event_name;
+  if (event !== 'SessionStart' && !(event === 'SubagentStart' && agent === 'claude' &&
+      ['general-purpose', 'claude'].includes(input.agent_type))) return null;
+  try {
+    return current(binding(brain, agent, input.cwd, profile), undefined, event);
+  } catch { return null; }
+}
+
 export function select(brain, agent, input, profile) {
-  if (input?.hook_event_name !== 'SessionStart' || !agents.includes(agent)) return null;
-  const { common, identity } = checkout(input.cwd);
-  const db = registry(brain);
-  if (!profile || db.profiles[agent] !== profile) return null;
-  const match = db.projects.find(p => p.common === common && p.identity === identity && p.agents.includes(agent));
-  return match ? render(match.id, mapText(brain, match.id)) : null;
+  return selected(brain, agent, input, profile)?.hook ?? null;
 }

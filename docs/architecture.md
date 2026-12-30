@@ -1,71 +1,59 @@
-# How a preference reaches a session
+# Tactpin 0.2 architecture
 
-Tactpin 0.1 targets an individual using Claude Code or Codex CLI across multiple local Git checkouts. It answers a narrow question at startup. Which owner-approved project notes should this agent see here?
+The host owns the conversation and tool permissions. Tactpin owns a small local registry, reviewed project context and verification records. It never contacts a provider, runs the task itself or grants execution authority.
 
-## Three independent locations
+## Storage and scope
 
-| Location | Contents | Who changes it |
-|---|---|---|
-| Reviewed checkout | Installer, documentation, tests and brand assets | Maintainers |
-| `~/.local/share/tactpin/releases/0.1.0/` | Five runtime modules, copied as a set | Explicit installation |
-| `~/.tactpin/` | Local registry, personal maps and working folders | Owner and authorized local agent |
+| Location | Role |
+|---|---|
+| Reviewed Git release | Source, documentation and synthetic tests. It can be removed after installation. |
+| `~/.local/share/tactpin/releases/0.2.0/` | Versioned Node modules used by the hooks and CLI. No network updater. |
+| `~/.tactpin/projects.json` | Checkout and private agent profile bindings, base-map fingerprints and fact policy. |
+| `~/.tactpin/areas/<id>.md` | Editable starting preference. External edits require a separate map review. |
+| `~/.tactpin/inbox/<id>.json` | Canonical proposals, provenance, review state, task checks and outcomes for this project. |
+| `judgment/`, `lessons/`, `loops/`, `evals/` in the private directory | Generated Markdown views of decisions, sourced observations, pending review items and results. No automatic import of handwritten files. |
+| `~/.tactpin/receipts/` | Bounded diagnostics keyed by a digest of project, agent, profile and session ID. |
+| `~/.tactpin/coordinator/` | Standalone role and operating instructions for your own agent host. |
 
-The checkout can be deleted after installation. The separate runtime protects the startup command from a later edit to the checkout. It is not a sandbox. Anyone who can modify the installed runtime, its Node interpreter, Git executable or settings can alter behavior. Treat them as trusted local files. The runtime performs no network requests or telemetry. External agents can send any context they receive to their providers.
+Startup resolves an **absolute** working directory to its Git root and common directory. The listed worktrees, filesystem identity of the common directory, local project ID, selected agent and profile must agree. There is no match by basename, remote URL or fallback working directory. A new checkout in a reused path does not inherit the old preference. Linked worktrees intentionally share context and the review ledger. Register only trusted worktrees. The identity check protects against accidental reuse, not malicious local code.
 
-```text
-~/.tactpin/
-  projects.json        Registry schema 1, device-specific, no server
-  areas/<id>.md        The only file included for a matching project
-  judgment/            Personal decisions, for manual reference
-  lessons/             Observations and supporting evidence
-  loops/               Repeatable work procedures
-  inbox/               Proposals awaiting review
-  evals/               Private test cases
-```
+## Installation and host delivery
 
-Only the registry and maps are automated in this preview. The other directories are empty to start. There is no transcript import, rule inference, account discovery, device sync or automatic migration. Secrets do not belong in this directory. If a second agent is connected to the same project, it receives the same map.
+1. Preview shows the exact target, scope, executable, host settings, private files, policy and initial preference. Application compares a confirmation digest with the current inputs including previous settings. Existing notes are preserved. The CLI cannot tell who entered a confirmation value.
+2. Setup stages runtime modules, installs coordinator files, backs up changed host JSON and updates the registry under a local lock. A new registration becomes visible last. There is no transaction spanning host settings and private files.
+3. Claude Code's [SessionStart and SubagentStart](https://code.claude.com/docs/en/hooks) and Codex CLI's [SessionStart](https://learn.chatgpt.com/docs/hooks) call the same selector. Claude child injection is limited to general-purpose and claude subagents. Other child types are not enrolled. Unknown inputs are silent.
+4. The renderer checks the approved base file, combines it with active facts and decisions, and includes a revision tied to the content, project, agent and profile. The entire context including its header must fit in 3,000 UTF-8 bytes. A missing, symlinked, example-marked, changed or oversized map is withheld. An initial map with no preference contains a project heading.
+5. Real session starts with an ID can record a receipt containing a hashed key, revision, event type and time. A subagent never overwrites the parent's receipt. No prompts or session transcripts are collected. An unavailable receipt is unknown. Retention is bounded to 128 recent valid keys.
 
-## Installation contract
+The default profile adapter updates `$CLAUDE_CONFIG_DIR/settings.json` or `$CODEX_HOME/hooks.json`, defaulting to `~/.claude` or `~/.codex`. The optional Claude `--local` mode writes `.claude/settings.local.json` in the selected worktree only. It sets HOME and CLAUDE_CONFIG_DIR for the hook subprocess. Local mode requires trusting all host sessions that open that worktree, as the command explicitly selects the installed profile. Do not use it for an untrusted or shared checkout. Local settings can contain absolute paths. Tracked files are rejected, a Git-local ignore entry is added if necessary, and existing local settings backups stay in the private home. Do not force-add them. Local mode needs an explicit hook in each worktree even though its data is shared. You may not mix both modes for Claude in the same private home.
 
-1. **Plan.** Require an absolute path and an explicit adapter. Resolve the Git root, the canonical Git common directory and its filesystem identity. Refuse a conflicting local ID, an unknown pre-existing private directory or an overlapping destination. Parse the selected host's JSON and compute a single change. This phase does not write.
-2. **Review.** The agent shows the owner the scope, paths, generated command and effect. Approval and interpretation of ongoing versus one-off preferences happen in the conversation. The CLI cannot authenticate who supplied a rule.
-3. **Apply.** Stage a versioned copy of the runtime, lock the private registry and create a new map exclusively if needed. Back up pre-existing agent settings beside the original. Check the preimage and change only the matching SessionStart group. Publish the registration last. Existing maps are never rewritten by setup. Repeating setup without a rule is safe.
-4. **Inspect.** Doctor compares the installed group with the generated command. It invokes that command with synthetic startup input and checks the complete response against the selector. A second input outside the project must return zero bytes. No map body appears in the report.
-5. **Verify in host.** Only a fresh host session can demonstrate trust and actual delivery. Ask for the header's ID without allowing filesystem reads. A correct answer still does not establish that a model will obey every preference.
+The installer uses ordinary strict JSON, rejects duplicate keys and conflicting groups, and never adjusts trust settings. System settings, plugins and inline TOML may also affect delivery. Review them separately. A matching stable Homebrew Node symlink is preferred to avoid breaking hooks on routine upgrades.
 
-Setup is not a transaction across filesystems. An interrupted run may leave a staged directory, a settings backup, a local map, a stale lock or a hook without an active mapping. Never enable a partially registered map by guessing its owner.
+## What doctor can establish
 
-## Selection contract
+| Signal | Meaning |
+|---|---|
+| `configured` and `delivery` | The installed settings match the generated command. A local invocation delivered expected context, and a negative probe emitted nothing. |
+| `unknown` | No usable evidence for this host session. Local success alone leaves this state unchanged. |
+| `delivered` | A hook reported the current revision for the supplied session ID. It does not establish that the model followed it. |
+| `current` | The supplied observation equals the current revision and does not conflict with the session receipt. |
+| `stale` | Reported or recorded revision differs. Start a new worker before reusing a brief. |
 
-```text
-SessionStart JSON on stdin
-  → absolute cwd and selected profile
-  → Git root is a listed worktree
-  → common directory path + filesystem identity
-  → exactly one approved local ID and agent
-  → areas/<id>.md
-  → UTF-8 size and example checks
-  → hookSpecificOutput.additionalContext or zero bytes
-```
+Use a genuinely observed header, not the revision printed by the local CLI. Context changes do not rewrite a conversation that is already open, even an empty one. If supplying a session ID or observed revision to delegate, unknown or stale evidence blocks dispatch. A task stores its originating revision. Verification fails if that revision is no longer current. Doctor exits 2 for a stale result or unknown requested session. Missing integrations and invalid inputs fail separately.
 
-Git origin names play no part. Linked worktrees share the map, including future worktrees. Other clones require their own enrollment. Moving or replacing a checkout, a changed mount or a changed Git directory identity may invalidate enrollment. The identity check reduces accidental reuse and is not an access-control boundary. Register only repositories whose worktrees you trust.
+## Review and delegation
 
-The rendered header and body together must fit **3,000 UTF-8 bytes**. An invalid, missing, empty, symlinked, example-marked or oversized map fails closed. A map created without a preference contains its project heading. Unmatched and malformed hook calls emit nothing and exit successfully. Use doctor to diagnose errors.
+The [delegation guide](delegation.md) describes the CLI contract. A shared lock protects enrollment and workflow changes. The project ledger is replaced atomically. Generated views are derived and never used as proof. The CLI checks the rendered result before publication and reads it back afterward. It accepts no caller-supplied context proof. A failed view refresh returns a warning. The ledger has an 8 MiB limit. Keep a private backup before manual archival.
 
-## Host adapters
+A one-time decision is consumed by one brief and does not enter the recurring context. An open verification gap can become a decision or evidence-backed lesson. Automatic facts require opt-in and an exact sentence in the trusted project file. A change to an approved file on disk does not by itself alter any fact record. Submit a replacement or retire the prior entry.
 
-| Host | User configuration | Last step |
-|---|---|---|
-| [Claude Code](https://code.claude.com/docs/en/hooks#sessionstart) | `$CLAUDE_CONFIG_DIR/settings.json` or `~/.claude/settings.json` | Review workspace trust and hooks |
-| [Codex CLI](https://learn.chatgpt.com/docs/hooks) | `$CODEX_HOME/hooks.json` or `~/.codex/hooks.json` | Review and trust the command in `/hooks` |
-
-The installer manages one profile per host in each home directory. It uses an absolute Node executable and absolute runtime path. A changed version, profile or edited group needs manual review. Plugins, TOML, system settings and other hook sources are outside the installer's control. Existing JSON is reserialized, preserving unrelated values for supported settings. Use ordinary strict JSON. Comments and duplicate keys are unsupported.
+Only the checks, outcome and failure labels are saved for a task. Actual worker answers and generated briefs are not saved. The project registry, rules, source labels and acceptance checks remain sensitive. A few explicit English and Korean standing permissions are rejected. The lint cannot understand every wording or authorize actions. Use the original system's access controls.
 
 ## Recovery and updates
 
-- Run the read-only setup preview and doctor first. For a modified command, compare its source against the reviewed release. Never restore a whole backup over newer user settings without reviewing the diff.
-- If setup stopped during a write, examine `.setup-lock` under the private root and any adjacent `.adapter.tmp` in the selected settings directory. Check that no writer is running before moving stale artifacts aside. Keep private maps and backups. Resolve any unexpected existing map before retrying.
-- Disconnect each enrolled project with its **original** installed CLI before replacing Node or installing a different release. The final disconnect removes that host's group. Review the new release and reconnect without supplying a rule. To roll back, disconnect the new release first and use the prior reviewed version. This procedure assumes registry schema 1.
-- A lost or renamed checkout can prevent CLI removal. Remove only the matching command group in the host's settings after reviewing it. Keep a private backup of the registry before manually retiring a stale entry. There is no automatic rebinding, cleanup or data deletion.
-
-A preference is advice. The renderer flags a few obvious English and Korean phrases that grant permission to push, deploy, delete or bypass checks. It can miss paraphrases, flag restrictive wording or miss other languages. It rejects the whole map when it detects a match. This check is a lint rule. Git protections, review gates and user authorization stay with the systems that enforce them.
+- Review the settings path in the preview. If the profile is wrong, run from the correct environment. Do not copy credentials or force a trust decision. If a chat opened before installation or a rule change, open a new one.
+- For a changed base map, restore the original or run `review-map`, inspect the new contents and pass the returned value with `--confirm` after approval. A changed profile, duplicate hook or edited command requires manual inspection. Never restore a whole backup over newer edits without review.
+- For interrupted writes, examine `.setup-lock` inside the private home and any adjacent `.adapter.tmp` in the host settings directory. Check for live writers before moving stale artifacts aside. Never remove personal maps as a repair step.
+- To upgrade 0.1, disconnect every registration using the original installed 0.1 CLI and profile before adding the new hook. Confirm the preserved base map in the new setup preview. Keep the previous runtime. Existing custom coordinator files are preserved, so review their versioned command paths. Do not downgrade an active 0.2 ledger into an older release. Older versions do not read reviewed additions.
+- Run disconnect for each selected agent, and each local worktree when using local mode. Notes, backups and coordinator files remain. A missing checkout or a removed Node version may require manual removal of only the identified hook groups. Local excludes are retained to prevent accidental Git exposure.
+- Test with `node --test test/*.test.mjs` and `node src/cli.mjs demo`. Test hosts with disposable profiles and synthetic preferences. Never upload private maps, credentials or host session logs.

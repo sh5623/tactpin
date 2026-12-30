@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { name, version } from './identity.mjs';
 import { paths, plan } from './install.mjs';
-import { select } from './projects.mjs';
+import { select, selected } from './projects.mjs';
+import { deliveryStatus, recordDelivery } from './delivery.mjs';
+import { actions, workflow } from './workflow.mjs';
+import { isatty } from 'node:tty';
 import { profilePath } from './adapter.mjs';
 
 const [action, ...args] = process.argv.slice(2);
@@ -17,8 +20,9 @@ function check(options) {
   if (summary.hook !== 'installed' || summary.map !== 'preserve') throw Error('Registration or agent hook missing.');
   const input = { hook_event_name: 'SessionStart', source: 'startup', cwd: options.project };
   const { brain } = paths(options.home);
-  const wanted = select(brain, options.agent, input, summary.settings);
-  if (!wanted) throw Error('Agent not connected to this project.');
+  const context = selected(brain, options.agent, input, summary.profile);
+  if (!context) throw Error('Agent not connected to this project.');
+  const { hook: wanted, revision } = context;
   // Only execute the exact generated command we just compared with the stored definition.
   const run = event => execFileSync('/bin/sh', ['-c', summary.command], {
     input: JSON.stringify(event), encoding: 'utf8', stdio: 'pipe', timeout: 5000,
@@ -27,9 +31,13 @@ function check(options) {
   if (!isDeepStrictEqual(JSON.parse(run(input)), wanted) || run({ ...input, cwd: brain })) {
     throw Error('Local hook delivery check failed.');
   }
+  const host = deliveryStatus(brain, { id: summary.id, agent: options.agent, profile: summary.profile,
+    sessionId: options.session, observed: options.observed, revision });
+  if (host.state === 'stale' || (host.state === 'unknown' && (options.session || options.observed))) process.exitCode = 2;
   return { agent: options.agent, id: summary.id, configured: true, delivery: 'verified locally',
     bytes: Buffer.byteLength(wanted.hookSpecificOutput.additionalContext), unrelatedBytes: 0,
-    host: 'unverified: review trust and open a fresh session in the host' };
+    settings: summary.settings, profile: summary.profile, revision, host,
+    next: host.state === 'current' ? 'Observed revision matches.' : 'Open a fresh session and compare the reported revision with doctor --observed.' };
 }
 
 function demo() {
@@ -53,16 +61,43 @@ function demo() {
     console.log('shop/app   ', setup('shop', 'Lead with accessibility issues in the weekly handoff.'));
     console.log('desk/app   ', setup('desk', 'Lead with refund delays in the weekly handoff.'));
     console.log('other/app  ', setup('other'));
-    console.log('Two simulated SessionStart checks passed. No model called. Temporary home removed on exit.');
+    const opts = { home, env: {}, agent: 'claude', project: join(home, 'repos/shop/app') };
+    const simulate = (action, values, input) => workflow(action, { ...opts, ...values }, paths(home).brain, input);
+    const start = simulate('context');
+    const proposal = simulate('inbox', {}, { kind: 'decision', topic: 'closing', text: 'Close with Owner: Jay', source: 'Demo owner' });
+    const item = proposal.id;
+    const review = simulate('review', { item });
+    // Simulated approval and synthetic responses, confined to this disposable home.
+    const change = simulate('resolve', { item, choice: 'project', confirm: review.confirm });
+    const task = { task: 'Draft a weekly handoff.', checks: { endsWith: 'Owner: Jay' } };
+    const first = simulate('delegate', {}, task);
+    const failed = simulate('verify', { task: first.id }, 'Issues listed.');
+    const again = simulate('delegate', {}, task);
+    const passed = simulate('verify', { task: again.id }, 'Issues listed.\nOwner: Jay');
+    if (start.revision === change.revision || failed.ok || !passed.ok) throw Error('Unexpected demo result.');
+    console.log('Owner approved a new closing line. Previous session is now stale.');
+    console.log('First response missed the closing line. Gap recorded. Fresh response passed.');
+    console.log('Simulated hook checks and synthetic responses only. No model called. Temporary home removed on exit.');
   } finally { rmSync(home, { recursive: true, force: true }); }
+}
+
+function stdin() {
+  if (isatty(0)) throw Error('Expected input on stdin.');
+  const text = readFileSync(0, 'utf8');
+  if (Buffer.byteLength(text) > 1024 * 1024) throw Error('Input exceeds 1 MiB.');
+  return text;
 }
 
 function main() {
   if (!action || action === '--help' || action === 'help') {
     console.log(name + ' ' + version + '\n' + [
       'node src/cli.mjs demo',
-      'node src/cli.mjs setup --project /absolute/path --id shop --agent claude|codex [--apply [--rule-stdin]]',
-      'node src/cli.mjs doctor --project /absolute/path --agent claude|codex',
+      'node src/cli.mjs setup --project /absolute/path --id shop --agent claude|codex [--local] [--rule-stdin] [--auto-facts|--manual-facts] [--apply --confirm TOKEN]',
+      'node src/cli.mjs doctor --project /absolute/path --agent claude|codex [--local] [--observed REVISION] [--session ID]',
+      'Use --project and --agent on every workflow command:',
+      'context | inbox < proposal.json | queue | review --item ID | status | review-map [--confirm TOKEN]',
+      'resolve --item ID --choice once|reject|project|retire [--confirm TOKEN]',
+      'delegate [--observed REVISION] [--session ID] < task.json | verify --task ID < answer.txt',
       'node src/cli.mjs disconnect --project /absolute/path --agent claude|codex [--apply]',
       'setup and disconnect are read-only without --apply. See INSTALL.md.',
     ].join('\n'));
@@ -72,28 +107,57 @@ function main() {
     throw Error('Requires Node 20+ on macOS, Linux or WSL.');
   }
   const schema = { agent: { type: 'string' } };
-  if (['setup', 'doctor', 'disconnect'].includes(action)) schema.project = { type: 'string' };
+  if (['setup', 'doctor', 'disconnect', ...actions].includes(action)) schema.project = { type: 'string' };
+  if (['setup', 'doctor', 'disconnect'].includes(action)) schema.local = { type: 'boolean' };
+  if (['doctor', 'delegate', 'context'].includes(action)) {
+    schema.observed = { type: 'string' };
+    schema.session = { type: 'string' };
+  }
+  if (['review-map', 'resolve', 'setup'].includes(action)) schema.confirm = { type: 'string' };
+  if (['review', 'resolve'].includes(action)) schema.item = { type: 'string' };
+  if (action === 'resolve') schema.choice = { type: 'string' };
+  if (action === 'verify') schema.task = { type: 'string' };
   if (['setup', 'disconnect'].includes(action)) schema.apply = { type: 'boolean' };
   if (action === 'setup') {
     schema.id = { type: 'string' };
     schema['rule-stdin'] = { type: 'boolean' };
+    schema['auto-facts'] = { type: 'boolean' };
+    schema['manual-facts'] = { type: 'boolean' };
   }
   const { values: opts } = parseArgs({ args, options: schema });
   if (action === 'demo' && !args.length) return demo();
   const home = realpathSync(homedir());
   if (action === 'hook') {
-    const result = select(paths(home).brain, opts.agent, JSON.parse(readFileSync(0, 'utf8')), profilePath(opts.agent, home, process.env));
-    if (result) process.stdout.write(JSON.stringify(result));
+    const input = JSON.parse(stdin());
+    const { brain } = paths(home);
+    const profile = profilePath(opts.agent, home, process.env);
+    const result = selected(brain, opts.agent, input, profile);
+    if (result) {
+      if (input.hook_event_name === 'SessionStart') recordDelivery(brain, { id: result.id, agent: opts.agent,
+        revision: result.revision, profile, sessionId: input.session_id, event: input.source || 'SessionStart' });
+      process.stdout.write(JSON.stringify(result.hook));
+    }
     return;
   }
   const options = { ...opts, home, env: process.env };
+  if (!opts.agent || !opts.project) throw Error('Supply --agent and --project. See --help.');
+  if (actions.includes(action)) {
+    const input = ['delegate', 'inbox'].includes(action) ? JSON.parse(stdin()) : action === 'verify' ? stdin() : undefined;
+    const result = workflow(action, options, paths(home).brain, input);
+    print(result);
+    if (action === 'verify' && !result.ok) process.exitCode = 2;
+    return;
+  }
   if (action === 'doctor') return print(check(options));
   if (!['setup', 'disconnect'].includes(action)) throw Error('Unknown command. Try --help.');
-  if (opts['rule-stdin'] && !opts.apply) throw Error('Only supply a rule during setup --apply.');
+  if (opts['auto-facts'] && opts['manual-facts']) throw Error('Choose one fact policy.');
+  if (opts['auto-facts'] || opts['manual-facts']) options.autoFacts = !!opts['auto-facts'];
   const change = plan({ ...options, remove: action === 'disconnect' });
-  if (!opts.apply) return print({ ...change.summary, applied: false });
-  const text = opts['rule-stdin'] ? readFileSync(0, 'utf8').replace(/\r?\n$/, '') : '';
+  const text = opts['rule-stdin'] ? stdin().replace(/\r?\n$/, '') : '';
   if (opts['rule-stdin'] && !text.trim()) throw Error('Expected a nonempty rule on stdin.');
+  const preview = change.preview(text);
+  if (!opts.apply) return print(preview);
+  if (action === 'setup' && opts.confirm !== preview.confirm) throw Error('Show setup preview and pass --apply --confirm TOKEN for those exact changes.');
   print(change.apply(text));
 }
 

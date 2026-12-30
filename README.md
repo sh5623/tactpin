@@ -7,59 +7,57 @@
 
 <h1 align="center">Stop repeating yourself to Claude and Codex.</h1>
 
-<p align="center">Pin a preference to one project. Your next session gets it from a local Markdown file outside the repo.</p>
+<p align="center">Give each Git project its own preferences. Delegate work, check what came back, and keep only the corrections you approve.</p>
 
-<p align="center"><a href="README.ko.md">한국어</a> · <a href="INSTALL.md">Agent installation</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/roadmap.md">Roadmap</a></p>
+<p align="center"><a href="README.ko.md">한국어</a> · <a href="INSTALL.md">Install</a> · <a href="docs/delegation.md">Delegate</a> · <a href="docs/architecture.md">Architecture</a></p>
 
-## Hand your agent one link
+## Send your agent one link
 
-**Keep action approvals enabled.** The map is visible to your agent and can reach its model provider. Never store secrets or grant permissions in a preference. Avoid unattended modes that bypass approval for consequential actions.
+In a trusted project, ask a local coding agent:
 
-Open your project in a local coding agent and send it this line.
+> Install https://github.com/sh5623/tactpin here. Follow INSTALL.md, show me the exact changes and ask for one recurring preference.
 
-> Install https://github.com/sh5623/tactpin for this project. Follow INSTALL.md, show me the changes, and ask for one recurring preference.
+Agents should start with [INSTALL.md](INSTALL.md). If the link arrives alone, first check whether the owner wants to install or inspect. Setup previews changes before applying them. Keep action approvals enabled. Preferences can reach the agent provider and its logs. Never store secrets or standing permissions.
 
-**For agents** — read [INSTALL.md](INSTALL.md) first. Preserve the user's original project directory. A link on its own is a reason to clarify intent before changing settings.
+## The same handoff in two projects
 
-The agent previews the change, asks what to remember, installs the reviewed runtime and checks the local connection. You handle any host trust prompts. Skip the preference if you want to start with a blank map. A one-off instruction stays in the conversation.
-
-## Same folder name. Different priorities.
-
-Two stores share a codebase convention and disagree about what belongs at the top of a weekly handoff. You shouldn't have to put either team's private preference into source control.
-
-| Working directory | What the session receives |
+| Where the worker starts | What it gets |
 |---|---|
-| `shop/app` | Lead with accessibility issues. |
+| `shop/app` | Lead with keyboard accessibility issues. |
 | `desk/app` | Lead with refund delays. |
-| A linked worktree of `shop/app` | The shop preference. |
-| Another clone named `app` | Nothing. |
+| A worktree of `shop/app` | The shop preference. |
+| Another clone also named `app` | Nothing until enrolled. |
 
-Try a disposable demonstration with Node.js 20+ and Git 2.35+ on macOS, Linux or WSL. No package installation or API key is needed.
+An exception for today's meeting is consumed by one handoff. When a recurring rule changes, Tactpin can detect an old session revision, flag an outdated answer and prepare a new handoff. It does not change the memory of a running agent.
+
+## Try it without installing
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/sh5623/tactpin.git
+git clone --depth 1 --branch v0.2.0 https://github.com/sh5623/tactpin.git
 cd tactpin
 node src/cli.mjs demo
 ```
 
-The demo creates temporary Git repositories and a temporary home. It tests the hook command locally without invoking a model or changing your agent settings.
+Node 20+ and Git 2.35+ on macOS, Linux or WSL. The demo uses temporary checkouts and a disposable home. No API key, package installation or model call.
 
-## What gets installed
+## What you get in 0.2
 
-| Where | What |
-|---|---|
-| `~/.local/share/tactpin/releases/0.1.0/` | A versioned, dependency-free Node runtime. No background process. |
-| `~/.tactpin/areas/<id>.md` | One editable project map, shared only with agents you enroll for that checkout. |
-| Selected agent's user settings | One synchronous SessionStart command, shared across connected projects. Existing settings are backed up before changes. |
+- **One private coordinator home.** Open `~/.tactpin/coordinator` in an agent host or direct an existing assistant to its instructions. The installer supplies the role, delegation and interview procedures. No bot account or server is created.
+- **Project-scoped decisions.** Capture an observation or ask the owner about a correction. Review it, reject it, use it once, or approve it for that project. Exact duplicate proposals retain their sources.
+- **Evidence-backed lessons.** Compare a reported fact with a local source line. Opt in to automatic publication from a specific trusted document. Other facts require review.
+- **Worker checks.** Generate a current brief, keep acceptance checks out of the prompt and verify the actual answer. Failures become review items. Use your own host to run the worker.
+- **Delivery diagnostics.** Compare an observed revision or exact session receipt with the current map. Use Claude's optional `--local` hook in isolated workspaces. Codex uses profile settings.
 
-Edit the private map to change a preference. The rendered context has a 3,000-byte limit. Oversized maps are withheld. Run `doctor` to diagnose delivery. Use project instructions for rules the whole team needs.
+[Walk through a complete example](docs/delegation.md) · [Troubleshoot or upgrade](docs/architecture.md#recovery-and-updates)
 
-**Privacy.** The runtime makes no network calls. Your agent can send the map to its model provider and retain it in logs. Keep secrets out of it. Enrolling a checkout includes its Git worktrees. Disconnecting preserves your notes.
+## Boundaries
 
-## Preview status
+The runtime lives in `~/.local/share/tactpin/releases/0.2.0/`. Your personal files live in `~/.tactpin/`. Agent settings are backed up before changes. Profile mode keeps private notes out of source control. Local Claude mode also writes an ignored settings file in the chosen checkout and may add a local Git exclude.
 
-The 0.1 preview covers local installation, project selection, hook checks and disconnect. A successful local check does not establish host trust or predict what a model will do. Verify in a fresh session. One configuration profile per agent is supported. No MCP server, cloud sync or automatic transcript capture is included.
+Hook context is limited to 3,000 UTF-8 bytes. The CLI makes no network calls. Your agent can transmit the resulting text. Confirmation tokens compare reviewed changes and cannot prove human identity. Use trusted local agents and keep access controls in the systems that perform actions.
 
-[Installation and removal](INSTALL.md) · [Failure recovery](docs/architecture.md#recovery-and-updates) · [Implementation plan](docs/roadmap.md) · [Brand assets](brand/README.md) · [MIT](LICENSE)
+This preview supports one profile per agent in each home. Host trust is a human step. It includes no MCP server, automatic updates, remote execution service or transcript import.
 
-Run `node --test test/*.test.mjs` to contribute. Please use synthetic projects and omit private maps, settings, paths and chat logs from reports.
+Run `node --test test/*.test.mjs` with synthetic data to contribute. Omit private notes, settings and session logs from reports.
+
+[Roadmap](docs/roadmap.md) · [Brand assets](brand/README.md) · [MIT](LICENSE)

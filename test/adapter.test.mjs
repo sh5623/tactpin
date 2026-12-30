@@ -25,7 +25,7 @@ function setup(t, agent = 'claude') {
 }
 
 for (const agent of ['claude', 'codex']) {
-  test(agent + ' installs one synchronous group, even with shell metacharacters in the path', t => {
+  test(agent + ' installs one synchronous group per event, even with shell metacharacters in the path', t => {
     const { plan, file, script, home, load } = setup(t, agent)
     const absent = plan({ remove: true })
     assert.equal(absent.status, 'absent')
@@ -47,6 +47,12 @@ for (const agent of ['claude', 'codex']) {
     }
     assert.equal(group.hooks[0].type, 'command')
     assert.equal(group.hooks[0].command, hookCommand(script, agent))
+    const subagents = load().hooks.SubagentStart
+    if (agent === 'claude') {
+      assert.equal(subagents.length, 1)
+      assert.deepEqual(subagents[0].hooks, group.hooks)
+      for (const type of ['general-purpose', 'claude']) assert.match(type, new RegExp(subagents[0].matcher))
+    } else assert.equal(subagents, undefined)
     const run = () => spawnSync('/bin/sh', ['-c', group.hooks[0].command], {
       input: 'test', encoding: 'utf8', cwd: home, env: { HOME: home, PATH: '' },
     })
@@ -66,7 +72,7 @@ for (const agent of ['claude', 'codex']) {
   test(agent + ' preserves unrelated settings and keeps private byte-for-byte backups', t => {
     const { plan, save, load, file } = setup(t, agent)
     const other = { hooks: [{ type: 'command', command: 'echo "hello: world"' }] }
-    const original = { theme: 'dark', hooks: { SessionStart: [other], Stop: [other] } }
+    const original = { theme: 'dark', hooks: { SessionStart: [other], Stop: [other], SubagentStart: [other] } }
     const raw = JSON.stringify(original, null, 4)
     save(raw)
     const add = plan()
@@ -77,6 +83,8 @@ for (const agent of ['claude', 'codex']) {
     const installed = load()
     assert.equal(installed.hooks.SessionStart.length, 2)
     assert.deepEqual(installed.hooks.SessionStart[0], other)
+    assert.equal(installed.hooks.SubagentStart.length, agent === 'claude' ? 2 : 1)
+    assert.deepEqual(installed.hooks.SubagentStart[0], other)
     const second = plan({ remove: true }).apply()
     assert.deepEqual(JSON.parse(readFileSync(second.backup, 'utf8')), installed)
     assert.deepEqual(load(), original)
@@ -103,6 +111,8 @@ test('rejects unknown agents, invalid paths and malformed files without leaking 
     'bad-sensitive-text', '', 'null', '[]', '{"hooks":[]}', '{"hooks":null}',
     '{"hooks":{"SessionStart":{}}}', '{"hooks":{"SessionStart":[{}]}}',
     '{"hooks":{"SessionStart":[{"hooks":[null]}]}}',
+    '{"hooks":{"SubagentStart":[{"hooks":[{"type":"command","command":{} }]}]}}',
+    '{"hooks":{"SubagentStart":[{"matcher":0,"hooks":[]}]}}',
     '{"hooks":{},"hooks":{}}', '{"hooks":{"SessionStart":[],"SessionStart":[]}}',
   ]
   for (const input of cases) {
@@ -146,4 +156,97 @@ test('refuses stale plans, symlinks, hard links and unsafe parent directories', 
   assert.throws(() => plan(), /linked/)
   assert.throws(() => fresh.apply(), /linked/)
   assert.deepEqual(readdirSync(home).sort(), ['.claude', 'target'])
+})
+
+test('a partially removed, duplicated or edited Claude pair cannot be adopted', t => {
+  const { plan, save, load } = setup(t)
+  plan().apply()
+  const { SessionStart, SubagentStart } = load().hooks
+  for (const hooks of [
+    { SessionStart },
+    { SubagentStart },
+    { SessionStart, SubagentStart: [...SubagentStart, ...SubagentStart] },
+    { SessionStart, SubagentStart: [{ ...SubagentStart[0], matcher: '.*' }] },
+  ]) {
+    save({ hooks })
+    for (const remove of [false, true]) assert.throws(() => plan({ remove }), /Incomplete|Duplicate or modified/)
+    assert.deepEqual(load().hooks, hooks)
+  }
+})
+
+test('project-local Claude hooks scope only the child command to a safely quoted private profile', t => {
+  const { home, plan, script, save, file } = setup(t)
+  const isolated = join(home, "space ' $USER $(printf inside) home")
+  const config = join(isolated, "the 'custom' settings $HOME")
+  const localRoot = join(home, 'project')
+  const options = { home: isolated, localRoot, env: { CLAUDE_CONFIG_DIR: config } }
+  save({ theme: 'original' })
+  mkdirSync(localRoot)
+  const add = plan(options)
+  assert.equal(add.profile, join(config, 'settings.json'))
+  assert.equal(add.file, join(localRoot, '.claude/settings.local.json'))
+  assert.deepEqual(readdirSync(localRoot), [])
+  assert.equal(add.status, 'add')
+  assert.deepEqual(add.apply(), { changed: true, backup: null })
+  assert.equal(plan(options).status, 'installed')
+  assert.equal(plan(options).apply().changed, false)
+  const { hooks } = JSON.parse(readFileSync(add.file, 'utf8'))
+  writeFileSync(script, 'process.stdout.write(JSON.stringify([process.env.HOME, process.env.CLAUDE_CONFIG_DIR, ...process.argv.slice(2)]))')
+  for (const event of ['SessionStart', 'SubagentStart']) {
+    const cmd = hooks[event][0].hooks[0].command
+    assert.equal(cmd, add.command)
+    const child = spawnSync('/bin/sh', ['-c', cmd], {
+      encoding: 'utf8', cwd: localRoot, env: { PATH: '', HOME: home, CLAUDE_CONFIG_DIR: join(home, 'other') },
+    })
+    assert.equal(child.status, 0)
+    assert.deepEqual(JSON.parse(child.stdout), [isolated, config, 'hook', '--agent', 'claude'])
+  }
+  assert.equal(existsSync(add.profile), false)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { theme: 'original' })
+  assert.throws(() => plan({ ...options, home }), /modified|command/)
+  const removal = plan({ ...options, remove: true }).apply()
+  assert.equal(dirname(removal.backup), join(isolated, '.tactpin/backups'))
+  assert.deepEqual(JSON.parse(readFileSync(add.file, 'utf8')), {})
+  assert.deepEqual(readdirSync(dirname(add.file)), ['settings.local.json'])
+  assert.equal(plan({ ...options, remove: true }).status, 'absent')
+})
+
+test('local edits preserve other hooks, keep private backups outside Git, and avoid unsafe paths', t => {
+  const { plan, home, file } = setup(t)
+  const localRoot = join(home, 'root')
+  const localFile = join(localRoot, '.claude/settings.local.json')
+  const foreign = { hooks: [{ type: 'command', command: 'echo ok' }] }
+  const raw = JSON.stringify({ extra: 1, hooks: { SubagentStart: [foreign] } }, null, 4)
+  mkdirSync(dirname(localFile), { recursive: true })
+  writeFileSync(localFile, raw)
+  const add = plan({ localRoot })
+  assert.equal(add.profile, file)
+  const backup = add.apply().backup
+  assert.equal(readFileSync(backup, 'utf8'), raw)
+  assert.equal(statSync(backup).mode & 0o077, 0)
+  assert.deepEqual(readdirSync(dirname(localFile)), ['settings.local.json'])
+  assert.equal(existsSync(file), false)
+  const current = JSON.parse(readFileSync(localFile, 'utf8'))
+  current.afterInstall = true
+  writeFileSync(localFile, JSON.stringify(current))
+  plan({ localRoot, remove: true }).apply()
+  assert.deepEqual(JSON.parse(readFileSync(localFile, 'utf8')), { ...JSON.parse(raw), afterInstall: true })
+  const outside = join(home, 'other')
+  mkdirSync(outside)
+  rmSync(dirname(backup), { recursive: true })
+  symlinkSync(outside, dirname(backup))
+  assert.throws(() => plan({ localRoot }).apply(), /linked/)
+  assert.deepEqual(readdirSync(outside), [])
+  assert.throws(() => plan({ localRoot: '../relative' }), /absolute path/)
+  assert.throws(() => plan({ localRoot, agent: 'codex' }), /require Claude/)
+})
+
+test('a prior-release hook in either event conflicts with installation and removal', t => {
+  const { home, save, plan } = setup(t)
+  const script = join(home, '.local/share/tactpin/releases/new/cli.mjs')
+  const command = hookCommand(script.replace('/new/', '/old/'), 'claude')
+  for (const event of ['SessionStart', 'SubagentStart']) {
+    save({ hooks: { [event]: [{ hooks: [{ type: 'command', command }] }] } })
+    for (const remove of [false, true]) assert.throws(() => plan({ script, remove }), /Another release/)
+  }
 })
