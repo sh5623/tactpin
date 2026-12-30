@@ -29,11 +29,11 @@ function noteOptions(db, entry, home, initial, base, state) {
     projects: [...db.projects, ...(db.spaces ?? [])].filter(p => p.noteHash || p.id === id).map(p => p.id) };
 }
 
-export function initialMap(id, rule = '') {
+export function initialMap(id, rule = '', title) {
   if (rule && (/[\x00-\x1f\x7f]/.test(rule) || !rule.trim() || Buffer.byteLength(rule) > 500)) {
     throw Error('Use one nonempty line of at most 500 UTF-8 bytes.');
   }
-  const text = '# ' + id + '\n' + (rule ? '- ' + rule.trim() + '\n' : '');
+  const text = '# ' + (title || id) + '\n' + (rule ? '- ' + rule.trim() + '\n' : '');
   render(id, text.trim());
   return text;
 }
@@ -56,7 +56,7 @@ export function standalone(brain, id, agent = 'claude', expected) {
   if (expected !== undefined && !link) throw Error('This standalone bot link has expired.');
   if (link && expected !== undefined) validateSpaceBot(link, id);
   return { brain, id, agent, entry, root: db.notes.directory, profile: join(brain, 'spaces', id), standalone: true,
-    manual: true, epoch: entry.spaceEpoch, spaceBot: link, binding: link?.binding };
+    manual: true, lang: db.notes.lang, epoch: entry.spaceEpoch, spaceBot: link, binding: link?.binding };
 }
 
 export function validateSpaceBot(link, id) {

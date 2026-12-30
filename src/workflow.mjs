@@ -72,6 +72,12 @@ function preview(bound, state, item) {
       bound.standalone ? 'All briefs in this standalone space. Review again to retire.' :
       'All enrolled agents and linked worktrees for this project. Review again to retire.',
   };
+  if (bound.lang === 'ko') {
+    change.scope = item.workflow ? '지정한 업무 유형에서만 사용하며 시작 훅에는 포함하지 않습니다.' :
+      bound.standalone ? '이 독립 업무의 모든 위임에 적용합니다.' : '등록된 에이전트와 연결된 작업 폴더에 적용합니다.';
+    if (item.checks) change.checkScope = item.workflow ? item.workflow + ' 유형의 위임만 검사합니다.' :
+      '이 업무의 모든 위임을 검사합니다. 일회성 선택은 지정한 위임 한 건만 검사합니다.';
+  }
   return { ...change, confirm: token(change, bound.entry.identity) };
 }
 
@@ -165,7 +171,8 @@ function teach(bound, state, opts, input) {
   delete display.confirm;
   const choice = opts.choice ?? 'project';
   if (!['project','once'].includes(choice)) throw Error('Choose project or once.');
-  const plan = { ...display, action: choice, checkScope: choice === 'once' ? 'One selected handoff' : review.checkScope };
+  const plan = { ...display, action: choice, checkScope: choice === 'once' ?
+    (bound.lang === 'ko' ? '선택한 위임 한 건에만 적용합니다.' : 'One selected handoff') : review.checkScope };
   const confirm = token('teach', bound.entry, plan);
   if (!opts.apply) return { ...plan, applied: false, confirm };
   if (opts.confirm !== confirm) throw Error('Review the exact preference, workflow and checks before applying.');
@@ -199,7 +206,7 @@ export function workflow(action, opts, brain, input) {
       const base = mapText(brain, bound.id);
       const valid = fingerprint(base) === bound.entry.base;
       return { ...metrics(state), note: noteStatus(bound), title: bound.entry.title,
-        basePreference: !valid ? 'changed' : base === '# ' + bound.id ? 'empty' : 'approved',
+        basePreference: !valid ? 'changed' : base === '# ' + (bound.entry.title || bound.id) ? 'empty' : 'approved',
         additionalApproved: active(state).length, workflows: [...new Set(active(state).map(i => i.workflow).filter(Boolean))],
         delivery: bound.manual ? 'manual' : 'auto', standalone: !!bound.standalone };
     }
@@ -211,7 +218,7 @@ export function workflow(action, opts, brain, input) {
     const evidence = bound.manual ? { state: 'manual', evidence: 'none' } :
       deliveryStatus(brain, { id, agent, profile, epoch: bound.epoch, sessionId: session, observed,
         revision: tag ? current(bound, state).revision : revision });
-    if (action === 'context') return { id, agent, revision, text, host: evidence, note: noteStatus(bound),
+    if (action === 'context') return { id, title: bound.entry.title, agent, revision, text, host: evidence, note: noteStatus(bound),
       ...(tag && { workflow: tag, startupRevision: current(bound, state).revision }) };
     let result;
     if (action === 'teach') {

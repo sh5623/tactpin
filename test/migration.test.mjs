@@ -214,3 +214,16 @@ test('a standalone assistant uses its own queue, never starts Git, and restore r
   assert(!f.run(['interview','--space','desk']).configured);
   assert.notEqual(call().status,0);
 });
+
+test('a Korean first run shows the same work name and localized scope in the note, review and CLI', t => {
+  const f = fixture(t);
+  const rec = f.apply(['init','--id','weekly','--title','주간 보고','--lang','ko']);
+  for (const path of [rec.notes.area, rec.notes.review, rec.notes.start]) assert.match(read(path), /주간 보고/);
+  assert.equal(f.run(['status','--space','weekly']).basePreference, 'empty');
+  assert.equal(f.run(['context','--space','weekly']).title,'주간 보고');
+  const draft = f.run(['teach','--space','weekly'],0,{
+    workflow:'orders', topic:'순서', text:'주문 실패를 먼저 쓴다.', checks:{ startsWith: '주문' },
+  });
+  assert.match(draft.scope,/유형/);
+  assert.match(draft.checkScope,/검사/);
+});

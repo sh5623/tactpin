@@ -288,7 +288,7 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
   function prepare(rule) {
     if (rule && (remove || preserve)) throw Error('Existing maps require separate review. Omit --rule-stdin.');
     if (remove) return {};
-    const initial = preserve ? mapText(brain, id) + '\n' : initialMap(id, rule);
+    const initial = preserve ? mapText(brain, id) + '\n' : initialMap(id, rule, entry.title);
     const state = preserve ? loadState(brain, id) : { items: [], tasks: [] };
     const notes = planNotes(db, entry, home, initial, state,
       [root, common, source, dirname(profile), botHome].filter(Boolean), JSON.parse(previous));
@@ -415,7 +415,7 @@ export function planSpace({ home, id, folder, lang, env = {}, title, recover = f
   const space = db.spaces?.find(s => s.id === id);
   if (space && rule) throw Error('Edit your existing note and use review-map.');
   if (!space && stat(file)) throw Error('Existing private file. Choose a different ID.');
-  const initial = space ? mapText(brain, id) + '\n' : initialMap(id, rule);
+  const initial = space ? mapText(brain, id) + '\n' : initialMap(id, rule, title);
   if (space && space.base !== fingerprint(initial.trim())) throw Error('Changed private snapshot. Review it first.');
   const entry = space ?? { id, agents: [], base: fingerprint(initial.trim()) };
   nameEntry(entry, title);

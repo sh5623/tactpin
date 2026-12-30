@@ -169,9 +169,16 @@ function checkLabels(task, t) {
   }).join(', ');
 }
 
-function report({ id, lang, base, state = { items: [], tasks: [] }, revision, bytes, excerpt, pending, knowledge }, section) {
+function report({ id, title, lang, base, state = { items: [], tasks: [] }, revision, bytes, excerpt, pending, knowledge }, section) {
   const t = language(lang);
-  const date = stamp => /^\d{4}-\d\d-\d\d/.test(stamp ?? '') ? stamp.slice(0, 10) + ' · ' : '';
+  const heading = displayTitle(title, id);
+  const date = stamp => {
+    if (!/^\d{4}-\d\d-\d\d/.test(stamp ?? '')) return '';
+    const when = new Date(stamp);
+    if (!Number.isFinite(when.getTime())) return '';
+    const two = n => String(n).padStart(2, '0');
+    return [when.getFullYear(), two(when.getMonth() + 1), two(when.getDate())].join('-') + ' · ';
+  };
   const { items, tasks } = state;
   const applied = items.filter(row => !row.workflow && row.status === 'applied' && ['decision', 'fact'].includes(row.kind));
   const scoped = items.filter(row => row.workflow && row.status === 'applied');
@@ -222,7 +229,7 @@ function report({ id, lang, base, state = { items: [], tasks: [] }, revision, by
         '통과는 지정한 조건을 만족했다는 뜻입니다. 실제 업무 결과도 따로 확인하세요.'),
     };
     return [
-      '# ' + id + ' · ' + t(...sections[section]) + ' · ' + entries.length,
+      '# ' + heading + ' · ' + t(...sections[section]) + ' · ' + entries.length,
       t('[Home](../../Start.md) · [Review](../', '[처음으로](../../Start.md) · [업무 검토](../') + id + '.md)',
       help[section], list(entries, describe),
       t('Latest 60 entries. Generated from local records.', '로컬 기록에서 만든 최근 60건입니다.'),
@@ -235,7 +242,7 @@ function report({ id, lang, base, state = { items: [], tasks: [] }, revision, by
     /^[a-f0-9]{16}$/.test(revision ?? '') ? t('Revision ', '기준 버전 ') + revision : '',
   ].filter(Boolean).join(' · ');
   return [
-    '# ' + id + ' · ' + t('Review', '검토'),
+    '# ' + heading + ' · ' + t('Review', '검토'),
     t('[Home](../Start.md) · [Edit the note](../', '[처음으로](../Start.md) · [업무 노트 편집](../') + area(id) + ')',
     knowledge && [knowledge.common, knowledge.area].filter(validId)
       .map(key => '[' + key + '](../knowledge/areas/' + key + '.md)').join(' · '),

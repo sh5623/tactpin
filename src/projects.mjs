@@ -157,7 +157,7 @@ export function binding(brain, agent, dir, profile, expected) {
       throw Error('This bot connection is no longer valid. Review setup again.');
     }
   }
-  return { entry: match, id: match.id, root, brain, profile, agent, ...connection };
+  return { entry: match, id: match.id, root, brain, profile, agent, lang: db.notes?.lang, ...connection };
 }
 
 export function current(bound, state = loadState(bound.brain, bound.id), event = 'SessionStart') {

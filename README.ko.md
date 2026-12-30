@@ -77,6 +77,8 @@ node "$cli" status --space weekly
 example='{"workflow":"orders","topic":"보고 순서","text":"주문 실패를 검색 지연보다 먼저 적는다.","checks":{"before":[["주문 실패","검색 지연"]]}}'
 printf '%s\n' "$example" | node "$cli" teach --space weekly
 printf '%s\n' "$example" | node "$cli" teach --space weekly --apply --confirm TOKEN
+node "$cli" context --space weekly
+node "$cli" context --space weekly --workflow orders
 printf '%s\n' '{"workflow":"orders","task":"검색 지연 7건과 주문 실패 2건을 요약해 주세요."}' | node "$cli" delegate --space weekly
 ```
 

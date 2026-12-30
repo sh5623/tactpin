@@ -112,7 +112,9 @@ test('the dashboard distinguishes current preferences, withdrawals, exceptions, 
   assert.match(page, /Lead with impact[\s\S]+Current fact/);
   assert.match(page, /Needs your review · 2/);
   assert.match(page, /Closing line/);
-  assert.match(page, /2026-06-01 · Retired/);
+  const time = new Date(state.items[0].closedAt);
+  const day = [time.getFullYear(),time.getMonth()+1,time.getDate()].map(n => String(n).padStart(2,'0')).join('-');
+  assert(page.includes(day + ' · Retired'));
   assert.match(page, /Used once/);
   assert.match(page, /Retired rule/);
   assert.doesNotMatch(page.slice(0, page.indexOf('## Needs')), /Retired rule/);
@@ -311,4 +313,14 @@ test('rollback removes newly installed files and restores the previous index, pr
   writeFileSync(area, 'Owner changes.');
   retry.rollback();
   assert.equal(read(area), 'Owner changes.');
+});
+
+test('display the local calendar day, keeping the ledger timestamp unchanged', t => {
+  const f = fixture(t);
+  const { review } = notesPlan(f).apply();
+  const original = new Date(2026, 10, 18, 0, 15).toISOString();
+  const state = { items: [], tasks: [{ checkedAt: original, status: 'passed', checks: { includes:['x'] } }] };
+  assert.deepEqual(refreshNotes({ ...f, state }), []);
+  assert.match(read(review), /2026-11-18 · Passed/);
+  assert.equal(state.tasks[0].checkedAt, original);
 });
