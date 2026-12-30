@@ -44,7 +44,7 @@ export function coordinatorTemplates(brain, script, legacy = false) {
   };
 }
 
-export function legacyInstructions(brain) {
-  const script = join(dirname(brain), '.local', 'share', 'tactpin', 'releases', '0.2.0', 'cli.mjs');
-  return coordinatorTemplates(brain, script, true)['AGENTS.md'] + '\n';
+export function legacyInstructions(brain, version = '0.2.0') {
+  const script = join(dirname(brain), '.local', 'share', 'tactpin', 'releases', version, 'cli.mjs');
+  return coordinatorTemplates(brain, script, version === '0.2.0')['AGENTS.md'] + '\n';
 }

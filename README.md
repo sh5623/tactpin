@@ -5,72 +5,87 @@
   </picture>
 </p>
 
-<h1 align="center">Stop repeating yourself to Claude and Codex.</h1>
+<h1 align="center">Teach one agent. Check the next.</h1>
 
-<p align="center">Give each Git project its own preferences. Delegate work, check what came back, and keep only the corrections you approve.</p>
+<p align="center">Keep work notes in a folder you own. Choose which corrections reach Claude Code or Codex CLI and check whether the next answer followed them.</p>
 
-<p align="center"><a href="README.ko.md">한국어</a> · <a href="INSTALL.md">Install</a> · <a href="docs/delegation.md">Delegate</a> · <a href="docs/architecture.md">Architecture</a></p>
+<p align="center"><a href="README.ko.md">한국어</a> · <a href="INSTALL.md">Installation</a> · <a href="docs/delegation.md">First handoff</a> · <a href="docs/architecture.md">How it works</a></p>
 
-## Send your agent one link
+## One correction, two different outcomes
 
-In a trusted project, ask a local coding agent:
+Your assistant puts six slow searches above one failed order. You say **“Put order failures first, even when there are fewer.”** How long should that correction last?
 
-> Install https://github.com/sh5623/tactpin here. Follow INSTALL.md, help me choose what to connect, and show me the changes first.
-
-Agents should start with [INSTALL.md](INSTALL.md). If the link arrives alone, first check whether the owner wants to install or inspect. Setup previews changes before applying them. Keep action approvals enabled. Preferences can reach the agent provider and its logs. Never store secrets or standing permissions.
-
-## How should Tactpin connect this project?
-
-| Your setup | Choose | What changes |
+| Choice | Next report | Following report |
 |---|---|---|
-| You already delegate to a bot like an Orca bot | **Add one skill to an existing bot** · `existing-bot` | One scoped Markdown skill in the bot folder you select. Its role, memory, schedules and other skills stay in place. |
-| You want a separate assistant to handle delegation | **Create a local folder for a new bot** · `new-bot` | A private local folder with a role, project skill and handoff procedures. Open it in your host. |
-| You talk directly to a coding agent | **Connect only Claude Code or Codex CLI** · `agent-only` | Project preferences and the selected hook. No bot folder is created or edited. |
+| Keep for this work | Order failures first | Order failures first |
+| Use once | Order failures first | Original order |
+| Skip | Original order | Original order |
 
-Then choose **Claude Code** or **Codex CLI** to receive the project preferences. You can use the same coding tool with or without a bot. For an existing bot, choose its private folder outside Git containing `SOUL.md`, `AGENTS.md` or `CLAUDE.md`. No option creates an online account or runs a background service.
-
-## The same handoff in two projects
-
-| Where the worker starts | What it gets |
-|---|---|
-| `shop/app` | Lead with keyboard accessibility issues. |
-| `desk/app` | Lead with refund delays. |
-| A worktree of `shop/app` | The shop preference. |
-| Another clone also named `app` | Nothing until enrolled. |
-
-An exception for today's meeting is consumed by one handoff. When a recurring rule changes, Tactpin can detect an old session revision, flag an outdated answer and prepare a new handoff. It does not change the memory of a running agent.
-
-## Try it without installing
+Try all three with the local demo. It runs the review and verification code against sample answers. The first example also submits a reversed report so you can see the failed check. No API key, model call, Git project or package installation is required.
 
 ```sh
-git clone --depth 1 --branch v0.3.0 https://github.com/sh5623/tactpin.git
-cd tactpin
-node src/cli.mjs onboard
-node src/cli.mjs demo
+node src/cli.mjs try
+node src/cli.mjs try --scope once
+node src/cli.mjs try --scope reject
 ```
 
-Node 20+ and Git 2.35+ on macOS, Linux or WSL. The demo uses temporary checkouts and a disposable home. No API key, package installation or model call.
+Use Node.js 20+ on macOS, Linux or WSL. Download this repository as a ZIP and unpack it, or use a reviewed Git checkout. Run the commands from its top level. Git 2.35+ is required to connect a repository.
 
-For an interactive setup in your terminal, run `node src/cli.mjs onboard --project /absolute/path/to/your/project`. The wizard shows the exact changes. Press Enter instead of typing `APPLY` to cancel.
+## Start with your agent
 
-## What you get in 0.3
+Send your local agent this request from any folder.
 
-- **Optional bot integration.** Load the installed skill in your existing bot or open `~/.tactpin/coordinator` if you chose a new workspace. Direct users can skip bots entirely.
-- **Project-scoped decisions.** Capture an observation or ask the owner about a correction. Review it, reject it, use it once, or approve it for that project. Exact duplicate proposals retain their sources.
-- **Evidence-backed lessons.** Compare a reported fact with a local source line. Opt in to automatic publication from a specific trusted document. Other facts require review.
-- **Worker checks.** Generate a current brief, keep acceptance checks out of the prompt and verify the actual answer. Failures become review items. Use your own host to run the worker.
-- **Delivery diagnostics.** Compare an observed revision or exact session receipt with the current map. Use Claude's optional `--local` hook in isolated workspaces. Codex uses profile settings.
+> Set up https://github.com/sh5623/tactpin for my work notes. Read INSTALL.md, show me a sample correction and preview my folder before saving. Let me try it with you.
 
-[Walk through a complete example](docs/delegation.md) · [Troubleshoot or upgrade](docs/architecture.md#recovery-and-updates)
+Already in a project? Ask **“Connect Tactpin to this project”** and keep the original checkout selected. The [Tactpin skill](SKILL.md) and the [manual setup](INSTALL.md) use the same local CLI.
 
-## Boundaries
+### Or start in your terminal
 
-The runtime lives in `~/.local/share/tactpin/releases/0.3.0/`. Your personal files live in `~/.tactpin/`. Agent settings are backed up before changes. Profile mode keeps private notes out of source control. Local Claude mode also writes an ignored settings file in the chosen checkout and may add a local Git exclude.
+```sh
+node src/cli.mjs onboard --interactive
+```
 
-Hook context is limited to 3,000 UTF-8 bytes. The CLI makes no network calls. Your agent can transmit the resulting text. Confirmation tokens compare reviewed changes and cannot prove human identity. Use trusted local agents and keep access controls in the systems that perform actions.
+Choose **Try a sample**, **Create a personal work folder**, or **Connect my project**. Review the changes and type `APPLY` to save. Press Enter at confirmation to cancel. Run `onboard` without flags for the machine-readable choices.
 
-This preview supports one profile per agent in each home. Host trust is a human step. It includes no MCP server, automatic updates, remote execution service or transcript import.
+## Open your work folder
 
-Run `node --test test/*.test.mjs` with synthetic data to contribute. Omit private notes, settings and session logs from reports.
+Open **`~/Tactpin/Start.md`** in Finder, Orca, Obsidian or any Markdown editor. Use `--folder /absolute/path/to/your/notes` at first setup for another dedicated location. No Obsidian plugin is required.
+
+```text
+Tactpin/
+├── Start.md            Work index and next steps
+├── areas/desk.md       Write your own preferences and longer notes here
+├── inbox/Notes.md      Draft questions that stay out of agent prompts
+└── review/
+    ├── desk.md         Approved text and a summary for this work
+    ├── judgment/       Decisions, exceptions and withdrawals
+    ├── lessons/        Reviewed facts
+    ├── loops/          Open questions and bot replies awaiting review
+    └── evals/          Handoff checks
+```
+
+Keep editing the full note. Ask your agent to preview changes with `review-map` and approve the full text or a line selection. Only the approved excerpt and reviewed rules go into the 3,000-byte context budget. Your last approved version stays active while you edit. Tactpin preserves edits to generated pages and reports conflicts. [Review a long note](INSTALL.md#review-a-long-note)
+
+## Connect when you need it
+
+| Your situation | What Tactpin does |
+|---|---|
+| I work outside Git | `init` creates a folder and a standalone space. Your agent can use `context`, `delegate` and `verify` with `--space desk`. |
+| I already have a bot | Adds one project skill to the local bot folder you choose. Its role, memory, other skills and schedule stay in place. |
+| I want a new bot workspace | Creates a local folder with a role and delegation procedures. Open it in your agent host. |
+| I work directly in Claude Code or Codex CLI | Connects the coding tool and leaves bot files alone. |
+
+Reuse the same ID when attaching a standalone space to its first Git project. Choose **one** startup provider. Keep existing startup behavior with [manual delivery](docs/routing.md) or use automatic delivery in the absence of competing hooks. For an existing bot, [interview sync](docs/interviews.md) is separately opt-in. It routes questions to a compatible queue and brings replies back for review.
+
+## What gets checked?
+
+A correction can include explicit checks for wording, presence, omissions and order. Approving it for the project reuses the checks on later handoffs. A one-time decision expires after one brief. A changed revision invalidates stale work. Verify the worker's actual answer and inspect failures in your review page. These literal checks cannot establish factual accuracy. [Walk through an example](docs/delegation.md)
+
+## Privacy and control
+
+- Your editable folder can be synced by other software. Check the destination first. Keep credentials, access grants and sensitive data out of notes and checks.
+- Tactpin keeps the private ledger, approval snapshots and profile registry under `~/.tactpin/`. The installed CLI lives in `~/.local/share/tactpin/releases/0.4.0/`. You can remove the downloaded source once installed.
+- The core runs locally. Your agent can send context to its provider. An approved queue integration runs local code you choose. You decide whether to start polling or configure a scheduler.
+- [Disconnect or upgrade](docs/architecture.md#recovery-and-updates) before changing an earlier setup. Existing personal knowledge is never imported automatically.
 
 [Roadmap](docs/roadmap.md) · [Brand assets](brand/README.md) · [MIT](LICENSE)

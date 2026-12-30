@@ -1,6 +1,59 @@
-# Install Tactpin 0.3
+# Install Tactpin 0.4
 
-Use this guide from a trusted, local Claude Code or Codex CLI session on macOS, Linux or WSL. You need Node.js 20+ and Git 2.35+. No npm install or background service is required.
+Use Node.js 20+ on macOS, Linux or WSL. No package manager, network daemon or API key is needed for the core. Git 2.35+ is only required for Git project connections. The same guide works from a downloaded folder or the [Tactpin skill](SKILL.md) with its source files.
+
+**For agents** — speak the owner's language and preserve their starting folder. If the request is just a link, ask whether they want to inspect or install. Do not install or scan for existing notes without a request. For an explicit request, go directly to the matching step. Never ask the owner to repeat a choice.
+
+## Start from a reviewed copy
+
+Save the original folder before downloading. Review the release, revision and code. With Git, use the following commands. A downloaded release ZIP works too. In an unpacked copy use `cli="/absolute/path/to/tactpin/src/cli.mjs"`.
+
+```sh
+original="$(pwd -P)"
+tmp="$(mktemp -d)"
+git clone --depth 1 --branch v0.4.0 --single-branch https://github.com/sh5623/tactpin.git "$tmp/engine"
+git -C "$tmp/engine" rev-parse HEAD
+cli="$tmp/engine/src/cli.mjs"
+```
+
+Stop on any failure. Reuse a reviewed copy of this version when available. Never select the engine or the user's notes folder as the target project. Upgrading users should [disconnect with the previous version first](docs/architecture.md#recovery-and-updates), including before manual setup.
+
+- **Try one correction** — run `node "$cli" try --scope project --lang en`. Repeat with `once` or `reject` as needed. This compares simulated answers with actual checks in an automatically removed home. It does not call a model.
+- **Make a personal work folder** — follow the next section. No Git or bot is required.
+- **Connect my project** — skip to [project setup](#1-ask-what-the-owner-wants-to-connect). This also creates the work folder if needed.
+
+A person at a terminal may use `node "$cli" onboard --interactive --lang ko` or `--lang en`. Enter at the final prompt cancels the plan. Noninteractive agents should use `onboard --lang ko` or `onboard --lang en` to read choices, then use explicit previews.
+
+## Start without a Git project
+
+```sh
+node "$cli" init --id desk --lang en
+```
+
+Offer one optional recurring preference with `--rule-stdin`, sent as a single line to both preview and apply through private stdin. The ID defaults to `desk`. Use `--folder "/absolute/path/My Vault/Tactpin"` on first setup to select a dedicated empty or new directory. The default is `~/Tactpin`. Do not point at an existing vault root. Keep notes outside Git, settings, plugin and bot directories. One personal home uses one notes location. Review any sync and sharing settings. Display the preview's `notes`, installed runtime, registry, preference and scope to the owner. Explain that agent prompts may leave their computer.
+
+With the owner's approval repeat the preview with the same inputs, adding `--apply --confirm TOKEN`. Replace TOKEN only with the displayed preview's value. For the default folder, use these commands.
+
+```sh
+node "$cli" init --id desk --lang en --apply --confirm TOKEN
+installed="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
+node "$installed" context --space desk
+```
+
+Point the owner to `notes.start`. Show the accepted text. Offer a [first handoff](docs/delegation.md#one-correction-without-git) using the current agent. No hook or bot is installed for a standalone space. `--agent claude` (default) or `--agent codex` selects the recipient of its brief. For an automatic hook later, preview project setup with the same ID. Attaching preserves the note and review ledger. Use `--project` and `--agent` for that ID after attachment. Pending tasks may become stale when the profile changes.
+
+## Review a long note
+
+Edit the Markdown file in `areas/`. `inbox/Notes.md` is a personal scratchpad. Tactpin never reads it as an instruction. Opening the folder in a text editor, Obsidian or Orca requires no special plugin. Open `Start.md` and follow relative links. The review page and Start.md are generated. Modified generated pages are preserved with a warning.
+
+```sh
+node "$installed" status --space desk
+node "$installed" review-map --space desk --lines 1-3,8
+node "$installed" review-map --space desk --lines 1-3,8 --confirm TOKEN
+node "$installed" refresh --space desk
+```
+
+Use existing one-based lines, in order. Omit `--lines` to review the whole file. Show the previous snapshot, selected lines, outgoing content, byte budget and recipients before confirming. Never choose a subset silently. Editing the draft leaves the approved version active. An edit anywhere in the full draft after preview invalidates its confirmation. Check current notes with `status`, or regenerate the human-readable pages with `refresh`. Check the exact current delivery with `context`. Full Markdown notes can be up to 512 KiB. The approved header, excerpt and active rules together must fit within 3,000 UTF-8 bytes.
 
 ## 1. Ask what the owner wants to connect
 
@@ -30,20 +83,13 @@ A bot is an assistant that coordinates work. The coding tool is the program that
 
 ## 2. Check the project and source
 
-Capture the original checkout **before** downloading. If the working directory is a bot home or has no Git repository, ask which existing project to use. Never register the engine or bot home as the target. Use the owner's chosen profile, one per agent. Identify the repository before offering a short local ID of 1–48 lowercase letters, digits or hyphens, starting with a letter or digit.
+Use the original owner-selected checkout. If there is no Git project, offer a standalone space or ask for an explicit checkout. Never enroll an engine or bot home. Choose the owner's profile, one per agent. Local IDs are 1–48 lowercase letters, digits or hyphens, starting with a letter or digit.
 
 ```sh
-original="$(pwd -P)"
 project="$(git -C "$original" rev-parse --show-toplevel)"
-tmp="$(mktemp -d)"
-git clone --depth 1 --branch v0.3.0 --single-branch https://github.com/sh5623/tactpin.git "$tmp/engine"
-git -C "$tmp/engine" rev-parse HEAD
-cli="$tmp/engine/src/cli.mjs"
 ```
 
-Stop on any failure. Review the owner, release, revision and code before running it. Reuse an already reviewed clean checkout of this version if available. A tag alone is not a signature. If upgrading, see [recovery and upgrades](docs/architecture.md#recovery-and-updates).
-
-To show the choices as JSON without touching files, run `node "$cli" onboard --lang en` or `node "$cli" onboard --lang ko`. Owners using a terminal directly can instead run `node "$cli" onboard --project "$project" --lang ko` and follow the prompts. The wizard writes only when the owner types `APPLY`. Programmatic installs use the commands below.
+Stop if this fails. A terminal user may run `node "$cli" onboard --project "$project" --lang en` to start the project wizard. Add `--folder` for a custom first-use destination, `--delivery manual` to leave an existing context provider in charge or `--local` for a Claude checkout hook.
 
 ## 3. Prepare the chosen connection
 
@@ -70,6 +116,8 @@ node "$cli" setup --project "$project" --agent "$agent" --id "$id" --mode agent-
 | new-bot | Role files, interview and delegation procedures under `~/.tactpin/coordinator` and the project skill | Unrelated bots. The private workspace is shared by projects explicitly using this mode. |
 | agent-only | None beyond the common runtime, private project data and coding-tool hook | All bot files, including those created for other projects. |
 
+**One startup provider.** Automatic delivery checks recognizable context providers before setup and at startup. If another provider owns the map, use `--delivery manual` and omit `--local`. Explain the trade-off, then review a new preview. Manual mode leaves profile settings and checkout hooks untouched and uses explicit `context` or `delegate` calls. See [routing](docs/routing.md) for detection limits and recovery. Never disable a plugin silently.
+
 **Profile or local hook.** This is independent of the three choices. In profile mode the hook runs for the chosen profile and identifies registered checkouts, including linked worktrees. In an isolated Orca or Claude workspace, add `--local` to setup, doctor and disconnect. Local mode writes an ignored `.claude/settings.local.json` in the targeted checkout and may add a local Git exclusion. It binds the hook to the selected personal home. Enroll each worktree needing a local hook. Do not mix both hook scopes for the same agent. Codex uses profile mode.
 
 **Optional rule.** Supply the exact one-line sentence as stdin with `--rule-stdin` on both preview and apply. Prefer the host's stdin API. Do not interpolate a rule into shell code or save it in shell history. Repeat setup without the rule to keep an existing map. Rules can reach the model provider and session logs.
@@ -78,11 +126,11 @@ node "$cli" setup --project "$project" --agent "$agent" --id "$id" --mode agent-
 
 ## 4. Review and apply
 
-Show the project, coding tool, connection registry, new private folders, onboarding choice, actual folder or “no bot”, exact files to create or refresh, affected agents and worktrees, runtime and map, settings command, optional local exclusion, fact policy and preference. Show preserved custom files if any. A bot skill contains local paths. Keep bot folders outside Git. If a path is ambiguous, stop before writing.
+Show the visible notes directory, any copied private text, the project, coding tool, connection registry, new private folders, onboarding choice, actual folder or “no bot”, exact files to create or refresh, affected agents and worktrees, runtime and map, settings command, optional local exclusion, fact policy and preference. Show preserved custom files if any. A bot skill contains local paths. Keep bot folders outside Git. If a path is ambiguous, stop before writing.
 
 Connecting the host, adding a skill to an existing bot and saving a recurring rule are separate choices. Get approval for the actual scope. Do not repeat an already answered question. With approval, repeat the exact preview command and input, adding `--apply --confirm TOKEN` where TOKEN is the preview's confirm value. A changed mode, bot folder, settings or rule requires a new preview. Never reuse a token across targets. A token cannot authenticate a person.
 
-Example for option 3 only:
+For option 3 with the default profile, the command is
 
 ```sh
 node "$cli" setup --project "$project" --agent "$agent" --id "$id" --mode agent-only --apply --confirm TOKEN
@@ -96,11 +144,15 @@ node "$cli" doctor --project "$project" --agent "$agent"
 
 Add `--local` if chosen. Check the settings path and onboardingMode. In agent-only mode `bot` is null. For the two bot modes an installed skill is a file check. It does not mean that a bot session has loaded it. Report these distinct results.
 
-The owner handles any workspace or hook trust prompts. Open a **new** coding session and ask it without tools for the project ID and revision from the Project preferences header. Never provide the expected values in that question. Compare its actual revision with `doctor --observed REVISION`, or check a startup receipt with `--session SESSION_ID`. Do not reuse an unknown or stale session. An unrelated checkout should receive nothing.
+Manual delivery requires no hook check. Use `doctor` for the connection and `context` for the text. Start a fresh authorized worker explicitly. A manual connection has no startup receipt.
+
+For automatic delivery, the owner handles any workspace or hook trust prompts. Open a **new** coding session and ask it without tools for the project ID and revision from the Project preferences header. Never provide the expected values in that question. Compare its actual revision with `doctor --observed REVISION`, or check a startup receipt with `--session SESSION_ID`. Do not reuse an unknown or stale session. An unrelated checkout should receive nothing.
 
 - **Existing bot** — open that same bot again. Ask it to read the exact `bot.skill` path from the receipt, run the context command in that skill, and return only the ID and revision. A host that automatically discovers skills can use the skill by name. Do not replace the bot's instructions.
 - **New bot** — open `bot.directory` in a local agent host. Follow its AGENTS.md and use the skill for the enrolled checkout. Check the ID and revision as above. The owner chooses whether to connect any external accounts or schedules.
 - **Connect only Claude Code or Codex CLI** — the fresh coding session is the last step. Do not ask for a bot name or folder.
+
+**Optional interviews.** For existing bots with an established queue, offer the [interview connector](docs/interviews.md). Review the exact bot script, future question scope, sync schedule and proposed exports separately. Never change an existing timer or send a message without permission. An answer alone cannot approve a new rule.
 
 For a first handoff see [the delegation example](docs/delegation.md). Report what the CLI checked and what was actually observed in the host. Include any backup path and how to remove the connection.
 
@@ -109,7 +161,7 @@ For a first handoff see [the delegation example](docs/delegation.md). Report wha
 Use the original host profile and hook scope. Preview disconnect first. To change the bot choice, disconnect that checkout and agent first, including any other locally enrolled worktrees for that agent. Then set it up with the new choice. Other projects and personal preferences remain intact.
 
 ```sh
-installed="$HOME/.local/share/tactpin/releases/0.3.0/cli.mjs"
+installed="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
 node "$installed" disconnect --project "$project" --agent "$agent"
 node "$installed" disconnect --project "$project" --agent "$agent" --apply
 ```

@@ -1,24 +1,36 @@
-# Tactpin 0.3 architecture
+# Tactpin 0.4 architecture
 
-The host owns the conversation and tool permissions. Tactpin owns a small local registry, reviewed project context and verification records. It never contacts a provider, runs the task itself or grants execution authority.
+The host owns the conversation and tool permissions. Tactpin owns a small local registry, reviewed project context and verification records. The core never contacts a model provider. An owner-approved interview connection runs one trusted local queue CLI.
 
 ## Storage and scope
 
 | Location | Role |
 |---|---|
 | Reviewed Git release | Source, documentation and synthetic tests. It can be removed after installation. |
-| `~/.local/share/tactpin/releases/0.3.0/` | Versioned Node modules used by the hooks and CLI. No network updater. |
-| `~/.tactpin/projects.json` | Checkout and private agent profile bindings, base-map fingerprints and fact policy. |
-| `~/.tactpin/areas/<id>.md` | Editable starting preference. External edits require a separate map review. |
+| `~/.local/share/tactpin/releases/0.4.0/` | Versioned Node modules used by the hooks and CLI. No network updater. |
+| `~/Tactpin/Start.md` | Work index with links to editable notes, a scratchpad and review pages. The owner can choose another dedicated directory. |
+| `~/Tactpin/areas/<id>.md` | Editable full source note, up to 512 KiB. |
+| `~/Tactpin/inbox/Notes.md` | Owner's scratchpad, excluded from context. |
+| `~/Tactpin/review/<id>.md` | Approved text, review history and readable checks. Private lines may be redacted. |
+| `judgment/`, `lessons/`, `loops/`, `evals/` under `review/` | Linked pages by work ID. Decisions, facts, pending interviews and check outcomes. Underlying data stays in the private ledger. |
+| `~/Tactpin/.tactpin-notes.json` | Folder format, project list and fingerprints of generated files. |
+| `~/.tactpin/projects.json` | Space and checkout bindings, delivery mode, profile, notes location, approval fingerprints, interview configuration and fact policy. |
+| `~/.tactpin/areas/<id>.md` | Private approved snapshot. Do not edit it directly. Tampering with the snapshot blocks the hook. |
 | `~/.tactpin/inbox/<id>.json` | Canonical proposals, provenance, review state, task checks and outcomes for this project. |
 | `judgment/`, `lessons/`, `loops/`, `evals/` in the private directory | Generated Markdown views of decisions, sourced observations, pending review items and results. No automatic import of handwritten files. |
 | `~/.tactpin/receipts/` | Bounded diagnostics keyed by a digest of project, agent, profile and session ID. |
 | `~/.tactpin/coordinator/` | Optional private workspace created only through new-bot setup. |
 | `<chosen bot>/skills/tactpin-<id>-<agent>/SKILL.md` | A scoped link installed in either bot mode. Includes private paths and commands and no preference text. |
 
-## Two separate choices
+## Work without a repository
 
-The onboarding choice belongs to each project and coding tool. Use `existing-bot` to install a project skill in an existing bot folder, `new-bot` to provision a local delegation workspace and link it, or `agent-only` to install just the agent connection. Editing the hook scope (`local` or `user`) does not select a bot. The CLI preview and doctor expose the former as `onboardingMode` and the setup preview keeps `mode` for hook scope.
+`init` prepares a dedicated folder and a named space. `context --space desk` can supply a brief without Git or a host hook. There is no background scanner. The first Git setup using this ID converts the space to a checkout binding and keeps its approved knowledge and task records. Other clones cannot claim this binding. Each new project needs explicit registration.
+
+When a user edits the visible note, the last approved snapshot remains active. `status` reports pending drafts and `refresh` rebuilds the dashboard. Tactpin checks the full note digest, exact selected text, scoped recipients and current ledger when confirming a review. The published text retains selected lines in order. Headers and live corrections count toward the byte budget. There is no silent truncation. A generated file changed by the owner is preserved. Resolve conflicts before expecting a refreshed view.
+
+## Separate choices
+
+The onboarding choice belongs to each project and coding tool. Use `existing-bot` to install a project skill in an existing bot folder, `new-bot` to provision a local delegation workspace and link it, or `agent-only` to install just the agent connection. The delivery choice can be manual or automatic. Automatic hooks can be scoped to a Claude checkout or a user profile. See [one startup provider](routing.md). The CLI preview and doctor expose the former as `onboardingMode` and the setup preview keeps `mode` for hook scope.
 
 Existing bot folders are selected by absolute path and must sit outside Git. Setup reads marker metadata and checks file ownership and directory identity. It never rewrites the existing bot's role, memory or unrelated skills. A conflicting skill blocks installation. For a new workspace, existing custom instructions are preserved. An unchanged 0.2 entry point can be recognized and refreshed during an approved new-bot upgrade.
 
@@ -31,10 +43,10 @@ Startup resolves an **absolute** working directory to its Git root and common di
 1. Preview shows the exact target, scope, executable, host settings, private files, policy and initial preference. Application compares a confirmation digest with the current inputs including previous settings. Existing notes are preserved. The CLI cannot tell who entered a confirmation value.
 2. Setup stages runtime modules, provisions only the selected bot files, backs up changed host JSON and updates the registry under a local lock. A new registration becomes visible last. Newly added, unchanged bot files are rolled back if setup fails before the registry commit. There is no transaction spanning host settings and private files.
 3. Claude Code's [SessionStart and SubagentStart](https://code.claude.com/docs/en/hooks) and Codex CLI's [SessionStart](https://learn.chatgpt.com/docs/hooks) call the same selector. Claude child injection is limited to general-purpose and claude subagents. Other child types are not enrolled. Unknown inputs are silent.
-4. The renderer checks the approved base file, combines it with active facts and decisions, and includes a revision tied to the content, project, agent and profile. The entire context including its header must fit in 3,000 UTF-8 bytes. A missing, symlinked, example-marked, changed or oversized map is withheld. An initial map with no preference contains a project heading.
+4. The renderer checks the approved base file, combines it with active facts and decisions, and includes a revision tied to the content, project, agent and profile. The entire context including its header must fit in 3,000 UTF-8 bytes. A missing, symlinked, example-marked, changed or oversized private snapshot is withheld. A detected injection conflict also silences the hook. An initial map with no preference contains a project heading.
 5. Real session starts with an ID can record a receipt containing a hashed key, revision, event type and time. A subagent never overwrites the parent's receipt. No prompts or session transcripts are collected. An unavailable receipt is unknown. Retention is bounded to 128 recent valid keys.
 
-The default profile adapter updates `$CLAUDE_CONFIG_DIR/settings.json` or `$CODEX_HOME/hooks.json`, defaulting to `~/.claude` or `~/.codex`. The optional Claude `--local` mode writes `.claude/settings.local.json` in the selected worktree only. It sets HOME and CLAUDE_CONFIG_DIR for the hook subprocess. Local mode requires trusting all host sessions that open that worktree, as the command explicitly selects the installed profile. Do not use it for an untrusted or shared checkout. Local settings can contain absolute paths. Tracked files are rejected, a Git-local ignore entry is added if necessary, and existing local settings backups stay in the private home. Do not force-add them. Local mode needs an explicit hook in each worktree even though its data is shared. You may not mix both modes for Claude in the same private home.
+Manual mode never edits host settings or local exclusions. In automatic mode the default profile adapter updates `$CLAUDE_CONFIG_DIR/settings.json` or `$CODEX_HOME/hooks.json`, defaulting to `~/.claude` or `~/.codex`. The optional Claude `--local` mode writes `.claude/settings.local.json` in the selected worktree only. It sets HOME and CLAUDE_CONFIG_DIR for the hook subprocess. Local mode requires trusting all host sessions that open that worktree, as the command explicitly selects the installed profile. Do not use it for an untrusted or shared checkout. Local settings can contain absolute paths. Tracked files are rejected, a Git-local ignore entry is added if necessary, and existing local settings backups stay in the private home. Do not force-add them. Local mode needs an explicit hook in each worktree even though its data is shared. You may not mix both modes for Claude in the same private home.
 
 The installer uses ordinary strict JSON, rejects duplicate keys and conflicting groups, and never adjusts trust settings. System settings, plugins and inline TOML may also affect delivery. Review them separately. A matching stable Homebrew Node symlink is preferred to avoid breaking hooks on routine upgrades.
 
@@ -52,7 +64,7 @@ Use a genuinely observed header, not the revision printed by the local CLI. Cont
 
 ## Review and delegation
 
-The [delegation guide](delegation.md) describes the CLI contract. A shared lock protects enrollment and workflow changes. The project ledger is replaced atomically. Generated views are derived and never used as proof. The CLI checks the rendered result before publication and reads it back afterward. It accepts no caller-supplied context proof. A failed view refresh returns a warning. The ledger has an 8 MiB limit. Keep a private backup before manual archival.
+The [delegation guide](delegation.md) describes the CLI contract. A reviewed decision can include literal checks. Active checks and any extra task-specific checks must all pass. Replacing a check changes the revision even when the instruction text stays the same. A single-use decision replaces the recurring checks for the same topic on its one handoff. Checks remain private. [Interview sync](interviews.md) can relay proposals and gaps to one approved bot queue. Replies stay separate from approved instructions. The optional foreground watcher stops on revocation or an invalidated connection. A shared lock protects enrollment and workflow changes. The project ledger is replaced atomically. Generated views are derived and never used as proof. The CLI checks the rendered result before publication and reads it back afterward. It accepts no caller-supplied context proof. A failed view refresh returns a warning. The ledger has an 8 MiB limit. Keep a private backup before manual archival.
 
 A one-time decision is consumed by one brief and does not enter the recurring context. An open verification gap can become a decision or evidence-backed lesson. Automatic facts require opt-in and an exact sentence in the trusted project file. A change to an approved file on disk does not by itself alter any fact record. Submit a replacement or retire the prior entry.
 
@@ -63,6 +75,6 @@ Only the checks, outcome and failure labels are saved for a task. Actual worker 
 - Review the settings path in the preview. If the profile is wrong, run from the correct environment. Do not copy credentials or force a trust decision. If a chat opened before installation or a rule change, open a new one.
 - For a changed base map, restore the original or run `review-map`, inspect the new contents and pass the returned value with `--confirm` after approval. A changed profile, duplicate hook or edited command requires manual inspection. Never restore a whole backup over newer edits without review.
 - For interrupted writes, examine `.setup-lock` inside the private home and any adjacent `.adapter.tmp` in the host settings directory. Check for live writers before moving stale artifacts aside. Never remove personal maps as a repair step.
-- To upgrade 0.1 or 0.2, disconnect each registration using the original installed CLI, profile and hook scope before connecting the new release. Keep the previous runtime until you verify the replacement. Choose new-bot to reuse the managed workspace, or agent-only to leave it untouched. Review any preserved custom instructions for older version paths. Do not downgrade a reviewed ledger to a release that cannot read it.
-- Run disconnect for each selected agent, and each local worktree when using local mode. Notes, backups and coordinator files remain. A missing checkout or a removed Node version may require manual removal of only the identified hook groups. Local excludes are retained to prevent accidental Git exposure.
+- To upgrade 0.1, 0.2 or 0.3, disconnect each registration using the original installed CLI, profile and hook scope before connecting the new release. Keep the previous runtime until you verify the replacement. Do not initialize a 0.4 home while an earlier Tactpin hook is active. Only re-enroll a project after checking the visible copy of the private map and the notes destination. This upgrade does not import external knowledge folders. Choose new-bot to reuse the managed workspace, or agent-only to leave it untouched. Review any preserved custom instructions for older version paths. Do not downgrade a reviewed ledger to a release that cannot read it.
+- Run disconnect for each selected agent, and each local worktree when using local mode. Revoke any interview sync and stop its watch process or host trigger first. Notes, backups, local ledgers and coordinator files remain. The last disconnection revokes the associated queue registration but cannot remove an external schedule. A missing checkout or a removed Node version may require manual removal of only the identified hook groups. Local excludes are retained to prevent accidental Git exposure.
 - Test with `node --test test/*.test.mjs` and `node src/cli.mjs demo`. Test hosts with disposable profiles and synthetic preferences. Never upload private maps, credentials or host session logs.

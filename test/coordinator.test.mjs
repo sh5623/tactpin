@@ -20,7 +20,7 @@ function fixture(t) {
   const botHome = join(home, "editor's assistant");
   const env = { HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH };
   const brain = join(home, '.tactpin');
-  const runtime = join(home, '.local/share/tactpin/releases/0.3.0');
+  const runtime = join(home, '.local/share/tactpin/releases/0.4.0');
   mkdirSync(botHome, { recursive: true, mode: 0o700 });
   writeFileSync(join(botHome, 'SOUL.md'), 'Owner instructions');
   execFileSync('git', ['init', '-q', '--template=', root], { env });

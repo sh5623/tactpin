@@ -1,5 +1,9 @@
 # Release plan
 
+## 0.4.0 · Personal work folders
+
+Try one correction without an account. Keep full Markdown notes in a dedicated folder and review the exact excerpt an agent can use. Carry optional checks from a correction to later handoffs. Use a standalone space without Git or attach it to a project. Check for overlapping startup providers and connect an existing interview queue with its own approval. Measure first successful reuse separately from installation.
+
 ## 0.3.0 · Choose how to connect
 
 Choose an existing bot, a new local bot workspace, or just the coding agent. The choice is scoped to a project and coding tool. Review the file plan before installing. Diagnose the bot skill separately from the host's session hook. Disconnect only the unchanged skill for that connection.

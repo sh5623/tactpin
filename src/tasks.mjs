@@ -43,8 +43,13 @@ export function delegate(state, context, input) {
   }
   const task = checkedText(input.task, 8192, 'Task');
   const map = checkedText(context.text, 3000, 'Project context');
-  const checks = validateChecks(input.checks);
   const once = Object.hasOwn(input, 'once') ? oneTime(state.items, project, input.once) : null;
+  const tests = state.items.filter(i => i.project === project && i.status === 'applied' &&
+    i.kind === 'decision' && i.checks && (!once || once.topic !== i.topic)).map(i => validateChecks(i.checks));
+  if (once?.checks) tests.push(validateChecks(once.checks));
+  if (Object.hasOwn(input, 'checks')) tests.unshift(validateChecks(input.checks));
+  if (!tests.length) throw Error('Provide checks or approve a preference with checks first.');
+  const [checks, ...additionalChecks] = tests;
   const id = randomUUID();
   const prompt = [
     'Tactpin handoff for ' + project + ' · ' + agent + ' · revision ' + revision,
@@ -54,7 +59,8 @@ export function delegate(state, context, input) {
     ...(once ? ['For this task only, override the corresponding preference. Do not save this exception.\n' + once.text] : []),
     'Task\n' + task,
   ].join('\n\n');
-  state.tasks.push({ id, project, agent, revision, status: 'pending', checks, failures: [], createdAt: now() });
+  state.tasks.push({ id, project, agent, revision, status: 'pending', checks,
+    ...(additionalChecks.length && { additionalChecks }), failures: [], createdAt: now() });
   if (once) once.usedBy = id;
   return { id, prompt, revision };
 }
@@ -71,7 +77,9 @@ export function verify(state, context, taskId, output) {
     throw Error('Expected a worker response of at most 1 MiB.');
   }
   const stale = task.revision !== context.revision;
-  const { ok, failures } = stale ? { ok: false, failures: ['stale'] } : evaluate(task.checks, output);
+  const failures = stale ? ['stale'] : [...new Set([task.checks, ...(task.additionalChecks ?? [])]
+    .flatMap(check => evaluate(check, output).failures))];
+  const ok = failures.length === 0;
   const status = stale ? 'stale' : ok ? 'passed' : 'failed';
   const checkedAt = now();
   if (!ok) {

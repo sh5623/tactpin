@@ -1,7 +1,9 @@
 # Working with Tactpin
 
-If the user asks to install, set up, connect or onboard, follow [INSTALL.md](INSTALL.md) from the project where the user wants help. Preserve the original project path before cloning. If the user only shares a link, clarify intent. Never run setup just because you opened this repository.
+When the user asks to try, install or connect Tactpin, follow [INSTALL.md](INSTALL.md) in the user's language. If they only shared the link, first clarify what they want. Preserve the working directory before downloading. Never install just because someone opened this repository.
 
-Offer the three paths from `onboard` in the user's language. Ask which coding tool should receive preferences separately. Use only the explicitly identified bot folder in existing-bot mode. Never scan for a bot, replace its role, or provision a bot for agent-only. Respect earlier choices and preview the exact changes before applying.
+Start with their chosen goal. Offer a disposable correction example, a personal Markdown folder without Git, or direct setup for a Git project. Use an explicit folder selected by the owner or the previewed default. Never adopt an existing vault root, import documents, enable a schedule or change a plugin silently. Distinguish an editable note from the approved excerpt. Show exactly what goes to the agent.
 
-For development, read [the architecture](docs/architecture.md). Run `node --test test/*.test.mjs` and `node src/cli.mjs demo`. Use a disposable home, isolated agent settings and synthetic Git repositories for all tests. Never commit private maps, registry files, backups or session logs. Keep the CLI, onboarding instructions and recovery steps consistent.
+For a Git connection, choose the receiving coding tool separately from the bot mode. Ask for an existing bot folder only if selected. Check for competing startup providers. Keep existing delivery intact with manual mode when appropriate. Interview sync requires separate approval of the script, schedule and question scope. Never send a message or apply a preference just because a queue has an answer.
+
+For development, read [the architecture](docs/architecture.md). Run `node --test test/*.test.mjs` and `node src/cli.mjs demo`. Use disposable homes, isolated profiles and synthetic Git repositories and queues for all tests. Never commit private notes, registry files, backups or logs. Keep setup previews, installed runtime modules and recovery instructions consistent.

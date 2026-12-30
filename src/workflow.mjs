@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { binding, current, checkPreference, mapText, plainFile, registry, render } from './projects.mjs';
+import { binding, current, checkPreference, plainFile } from './projects.mjs';
 import { profilePath } from './adapter.mjs';
-import { active, compose, fingerprint, loadState, mutate, saveState, writePrivate } from './records.mjs';
+import { active, compose, fingerprint, loadState, mutate, saveState } from './records.mjs';
 import { delegate, verify } from './tasks.mjs';
+import { validateChecks } from './evaluate.mjs';
+import { noteStatus, refreshProject, reviewMap, standalone } from './workspace.mjs';
 import { deliveryStatus } from './delivery.mjs';
 
-export const actions = ['context', 'inbox', 'queue', 'review', 'resolve', 'delegate', 'verify', 'status', 'review-map'];
+export const actions = ['context', 'inbox', 'queue', 'review', 'resolve', 'delegate', 'verify', 'status', 'review-map', 'refresh'];
 const now = () => new Date().toISOString();
 const token = (...fields) => fingerprint(...fields).slice(0, 24);
 const count = (rows, status) => rows.filter(r => r.status === status).length;
@@ -50,6 +52,8 @@ function preview(bound, state, item) {
     revision: context.revision, item: item.id, kind: item.kind, topic: item.topic,
     action: item.status === 'applied' ? 'retire' : 'project', text: item.text,
     source: item.source, proof, origins: item.refs, replaces: previous?.text,
+    ...(item.interview && { interview: item.interview }),
+    ...(item.checks && { checks: item.checks, checkScope: 'All handoffs for this work until retired. Only the chosen handoff if used once.' }),
     destination: (item.kind === 'fact' ? 'lessons/' : 'judgment/') + bound.id + '.tactpin.md',
     scope: 'All enrolled agents and linked worktrees for this project. Review again to retire.',
   };
@@ -82,16 +86,23 @@ function publish(bound, state, item, choice, confirm, automatic = false) {
 
 function capture(bound, state, input) {
   if (!input || !['decision', 'fact'].includes(input.kind) ||
-      Object.keys(input).some(k => !['kind', 'text', 'source', 'topic', 'gap'].includes(k))) {
+      Object.keys(input).some(k => !['kind', 'text', 'source', 'topic', 'gap', 'blocking', 'checks'].includes(k))) {
     throw Error('Expected kind (decision or fact), topic, text, source and optional gap.');
   }
+  if (input.blocking !== undefined && (typeof input.blocking !== 'boolean' || input.kind !== 'decision')) throw Error('Only decisions may have a boolean blocking flag.');
   const kind = input.kind, topic = line(input.topic, 120), text = line(input.text, 500), source = line(input.source, 300);
+  if (input.checks !== undefined && (kind !== 'decision' || Buffer.byteLength(JSON.stringify(input.checks)) > 4096)) {
+    throw Error('Only decision proposals support checks, up to 4096 bytes.');
+  }
+  const checks = input.checks === undefined ? undefined : validateChecks(input.checks);
   checkPreference(text);
   const gap = input.gap ? find(state, input.gap) : null;
   if (gap && (gap.kind !== 'gap' || gap.status !== 'open')) throw Error('Expected an open verification gap.');
   const open = state.items.find(i => i.status === 'open' && i.kind === kind && i.topic === topic &&
-    i.text === text && (kind !== 'fact' || i.source === source));
+    i.text === text && fingerprint(i.checks) === fingerprint(checks) && (kind !== 'fact' || i.source === source));
   const item = open ?? { id: randomUUID(), project: bound.id, kind, topic, text, source, refs: [], status: 'open', createdAt: now() };
+  if (input.blocking) item.blocking = true;
+  if (checks) item.checks = checks;
   if (!open) state.items.push(item);
   if (!item.refs.includes(source)) item.refs.push(source);
   if (gap) Object.assign(gap, { status: 'routed', routedTo: item.id, closedAt: now() });
@@ -115,21 +126,6 @@ function resolveItem(bound, state, opts) {
   return { id: item.id, status: item.status };
 }
 
-function reviewMap({ brain, agent, entry: boundEntry, root }, confirm) {
-  const db = registry(brain);
-  const entry = db.projects.find(p => p.id === boundEntry.id && p.identity === boundEntry.identity && p.agents.includes(agent));
-  if (!entry) throw Error('Register the checkout before editing a map.');
-  const base = mapText(brain, entry.id);
-  render(entry.id, compose(base, loadState(brain, entry.id)));
-  const review = { id: entry.id, agent, checkout: root, agents: entry.agents, text: base, previous: entry.base };
-  const expected = token('map', entry, review);
-  if (!confirm) return { ...review, confirm: expected };
-  if (expected !== confirm) throw Error('Map changed since review.');
-  entry.base = fingerprint(base);
-  writePrivate(join(brain, 'projects.json'), JSON.stringify(db, null, 2) + '\n');
-  return { id: entry.id, approved: true };
-}
-
 function metrics(state) {
   const { items, tasks } = state;
   return { project: state.project, open: count(items, 'open'), applied: active(state).length,
@@ -140,19 +136,21 @@ function metrics(state) {
 }
 
 export function workflow(action, opts, brain, input) {
-  const { home, env, agent, project, observed, session } = opts;
-  const profile = profilePath(agent, home, env);
+  const { home, env, project, observed, session } = opts;
   const run = () => {
-    const bound = binding(brain, agent, project, profile);
-    if (action === 'review-map') return reviewMap(bound, opts.confirm);
+    const bound = opts.space ? standalone(brain, opts.space, opts.agent) :
+      binding(brain, opts.agent, project, profilePath(opts.agent, home, env));
+    const { agent, profile } = bound;
+    if (action === 'review-map') return reviewMap(bound, opts);
+    if (action === 'refresh') return { id: bound.id, warnings: refreshProject(brain, bound.id), note: noteStatus(bound) };
     const state = loadState(brain, bound.id);
     if (action === 'queue') return state.items;
-    if (action === 'status') return metrics(state);
+    if (action === 'status') return { ...metrics(state), note: noteStatus(bound) };
     if (action === 'review') return preview(bound, state, find(state, opts.item));
     const context = current(bound, state);
     const { id, revision, text } = context;
     const evidence = deliveryStatus(brain, { id, agent, profile, sessionId: session, observed, revision });
-    if (action === 'context') return { id, agent, revision, text, host: evidence };
+    if (action === 'context') return { id, agent, revision, text, host: evidence, note: noteStatus(bound) };
     let result;
     if (action === 'inbox') result = capture(bound, state, input);
     else if (action === 'resolve') result = resolveItem(bound, state, opts);
@@ -163,7 +161,7 @@ export function workflow(action, opts, brain, input) {
       result = delegate(state, context, input);
     } else if (action === 'verify') result = verify(state, context, opts.task, input);
     else throw Error('Unknown workflow action.');
-    const warnings = saveState(brain, state);
+    const warnings = [...saveState(brain, state), ...refreshProject(brain, id)];
     if (result.status === 'applied' || result.status === 'retired') {
       const actual = current(bound);
       if (result.revision !== actual.revision) throw Error('Post-write revision mismatch. Inspect private state.');

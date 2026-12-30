@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { inspectRouting } from './routing.mjs';
+import { name, version } from './identity.mjs';
 import { stamp } from './delivery.mjs';
 import { compose, fingerprint, loadState } from './records.mjs';
 
@@ -73,9 +75,17 @@ export function registry(brain) {
   const ids = new Set(), paths = new Set();
   if (data.version !== 1 || !Array.isArray(data.projects) || !data.profiles || typeof data.profiles !== 'object' ||
       Array.isArray(data.profiles)) throw Error('Unsupported project registry.');
+  if (data.notes && (typeof data.notes.directory !== 'string' || !isAbsolute(data.notes.directory) ||
+      !['en','ko'].includes(data.notes.lang))) throw Error('Invalid notes directory.');
+  if (data.spaces !== undefined && !Array.isArray(data.spaces)) throw Error('Invalid workspaces.');
+  for (const space of data.spaces ?? []) {
+    if (!validId(space.id) || ids.has(space.id) || !space.base || space.agents?.length !== 0) throw Error('Invalid workspace.');
+    ids.add(space.id);
+  }
   for (const p of data.projects) {
     if (!validId(p.id) || !isAbsolute(p.common) || !Array.isArray(p.agents) || typeof p.identity !== 'string' ||
         p.agents.some(a => !agents.includes(a) || !data.profiles[a]) || !validOnboarding(p, brain) ||
+        (p.manual !== undefined && (!Array.isArray(p.manual) || p.manual.some(a => !p.agents.includes(a)))) ||
         ids.has(p.id) || paths.has(p.common)) {
       throw Error('Invalid or ambiguous project registration.');
     }
@@ -116,18 +126,28 @@ export function current(bound, state = loadState(bound.brain, bound.id), event =
   const base = mapText(brain, id);
   if (!entry.base || fingerprint(base) !== entry.base) throw Error('Map changed outside review. Restore it or run review-map first.');
   const text = compose(base, state);
-  const revision = stamp(id, text, agent, profile);
+  const tests = state.items.filter(i => i.kind === 'decision' && i.status === 'applied' && i.checks)
+    .map(i => [i.topic, i.checks]);
+  const revision = stamp(id, tests.length ? [text, tests] : text, agent, profile);
   const hook = render(id, text, revision, event);
   return { id, agent, revision, text: hook.hookSpecificOutput.additionalContext, hook };
 }
 
 // Nothing in the project itself can nominate an area by name.
-export function selected(brain, agent, input, profile) {
+export function selected(brain, agent, input, profile, callerProfile) {
   const event = input?.hook_event_name;
   if (event !== 'SessionStart' && !(event === 'SubagentStart' && agent === 'claude' &&
       ['general-purpose', 'claude'].includes(input.agent_type))) return null;
   try {
-    return current(binding(brain, agent, input.cwd, profile), undefined, event);
+    const bound = binding(brain, agent, input.cwd, profile);
+    const { entry, root } = bound;
+    if (entry.manual?.includes(agent)) return null;
+    const local = agent === 'claude' && !!entry.localRoots?.length;
+    if (local && !entry.localRoots.includes(root)) return null;
+    const home = dirname(brain);
+    const script = join(home, '.local', 'share', name, 'releases', version, 'cli.mjs');
+    if (!inspectRouting({ home, root, profile, agent, script, local, callerProfile: local ? callerProfile : undefined }).safe) return null;
+    return current(bound, undefined, event);
   } catch { return null; }
 }
 

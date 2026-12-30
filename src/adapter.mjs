@@ -125,13 +125,22 @@ export function profilePath(agent, home, env = {}) {
     : join(absolute(env.CODEX_HOME || join(home, '.codex')), 'hooks.json')
 }
 
+// The local command runs the installed engine with the selected owner's data.
+// Keep the caller's profile path for a second, read-only collision check.
+export function adapterCommand({ agent, script, home, profile, local }) {
+  const scope = local
+    ? 'export TACTPIN_CALLER_CONFIG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; ' +
+      'export HOME=' + quote(absolute(home)) + ' CLAUDE_CONFIG_DIR=' + quote(dirname(absolute(profile))) + '; '
+    : ''
+  return scope + hookCommand(script, agent)
+}
+
 export function planAdapter({ agent, script, home, env = {}, remove = false, localRoot }) {
   const local = localRoot !== undefined
   if (local && agent !== 'claude') throw new Error('Project-local hooks require Claude Code')
   const profile = profilePath(agent, home, env)
   const file = local ? join(absolute(localRoot), '.claude', 'settings.local.json') : profile
-  const scope = local ? 'export HOME=' + quote(home) + ' CLAUDE_CONFIG_DIR=' + quote(dirname(profile)) + '; ' : ''
-  const command = scope + hookCommand(script, agent)
+  const command = adapterCommand({ agent, script, home, profile, local })
   const events = { SessionStart: '^(startup|resume|clear|compact|fork)$' }
   if (agent === 'claude') events.SubagentStart = '^(general-purpose|claude)$'
   const backupDir = local ? join(home, '.' + name, 'backups') : undefined
