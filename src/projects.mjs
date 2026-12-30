@@ -30,7 +30,7 @@ export function checkout(dir) {
   const output = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], {
     env, timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
   }).replace(/\n$/, '').split('\n');
-  if (output.length !== 2 || !output.every(p => isAbsolute(p))) throw Error('Cannot identify this checkout.');
+  if (output.length !== 2 || !output.every(p => isAbsolute(p) && !/[\x00-\x1f\x7f]/.test(p))) throw Error('Cannot identify this checkout.');
   const root = realpathSync(output[0]);
   const common = realpathSync(output[1]);
   // A different folder can contain a .git file pointing at another checkout.
@@ -51,6 +51,21 @@ export function plainFile(file) {
   return true;
 }
 
+function validOnboarding(project, brain) {
+  const links = project.onboarding;
+  if (links === undefined) return true; // Earlier releases had no per-agent choice.
+  if (!links || typeof links !== 'object' || Array.isArray(links)) return false;
+  const path = p => typeof p === 'string' && isAbsolute(p) && resolve(p) === p && p !== sep && !/[\x00-\x1f\x7f]/.test(p);
+  return Object.entries(links).every(([agent, link]) => {
+    if (!project.agents.includes(agent) || !link) return false;
+    if (link.mode === 'agent-only') return Object.keys(link).length === 1;
+    if (link.mode !== 'existing-bot' && link.mode !== 'new-bot') return false;
+    return path(link.directory) && path(link.project) &&
+      (link.mode === 'new-bot' ? link.directory === join(brain, 'coordinator') : !overlaps(brain, link.directory)) &&
+      typeof link.key === 'string' && !!link.key && typeof link.digest === 'string' && /^[a-f0-9]{64}$/.test(link.digest);
+  });
+}
+
 export function registry(brain) {
   const file = join(brain, 'projects.json');
   if (!plainFile(file)) return { version: 1, profiles: {}, projects: [] };
@@ -60,7 +75,8 @@ export function registry(brain) {
       Array.isArray(data.profiles)) throw Error('Unsupported project registry.');
   for (const p of data.projects) {
     if (!validId(p.id) || !isAbsolute(p.common) || !Array.isArray(p.agents) || typeof p.identity !== 'string' ||
-        p.agents.some(a => !agents.includes(a) || !data.profiles[a]) || ids.has(p.id) || paths.has(p.common)) {
+        p.agents.some(a => !agents.includes(a) || !data.profiles[a]) || !validOnboarding(p, brain) ||
+        ids.has(p.id) || paths.has(p.common)) {
       throw Error('Invalid or ambiguous project registration.');
     }
     ids.add(p.id);

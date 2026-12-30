@@ -1,4 +1,4 @@
-# Tactpin 0.2 architecture
+# Tactpin 0.3 architecture
 
 The host owns the conversation and tool permissions. Tactpin owns a small local registry, reviewed project context and verification records. It never contacts a provider, runs the task itself or grants execution authority.
 
@@ -7,20 +7,29 @@ The host owns the conversation and tool permissions. Tactpin owns a small local 
 | Location | Role |
 |---|---|
 | Reviewed Git release | Source, documentation and synthetic tests. It can be removed after installation. |
-| `~/.local/share/tactpin/releases/0.2.0/` | Versioned Node modules used by the hooks and CLI. No network updater. |
+| `~/.local/share/tactpin/releases/0.3.0/` | Versioned Node modules used by the hooks and CLI. No network updater. |
 | `~/.tactpin/projects.json` | Checkout and private agent profile bindings, base-map fingerprints and fact policy. |
 | `~/.tactpin/areas/<id>.md` | Editable starting preference. External edits require a separate map review. |
 | `~/.tactpin/inbox/<id>.json` | Canonical proposals, provenance, review state, task checks and outcomes for this project. |
 | `judgment/`, `lessons/`, `loops/`, `evals/` in the private directory | Generated Markdown views of decisions, sourced observations, pending review items and results. No automatic import of handwritten files. |
 | `~/.tactpin/receipts/` | Bounded diagnostics keyed by a digest of project, agent, profile and session ID. |
-| `~/.tactpin/coordinator/` | Standalone role and operating instructions for your own agent host. |
+| `~/.tactpin/coordinator/` | Optional private workspace created only through new-bot setup. |
+| `<chosen bot>/skills/tactpin-<id>-<agent>/SKILL.md` | A scoped link installed in either bot mode. Includes private paths and commands and no preference text. |
+
+## Two separate choices
+
+The onboarding choice belongs to each project and coding tool. Use `existing-bot` to install a project skill in an existing bot folder, `new-bot` to provision a local delegation workspace and link it, or `agent-only` to install just the agent connection. Editing the hook scope (`local` or `user`) does not select a bot. The CLI preview and doctor expose the former as `onboardingMode` and the setup preview keeps `mode` for hook scope.
+
+Existing bot folders are selected by absolute path and must sit outside Git. Setup reads marker metadata and checks file ownership and directory identity. It never rewrites the existing bot's role, memory or unrelated skills. A conflicting skill blocks installation. For a new workspace, existing custom instructions are preserved. An unchanged 0.2 entry point can be recognized and refreshed during an approved new-bot upgrade.
+
+The confirmation digest binds the file plan and chosen target. A cancelled wizard has no effect. Disconnect removes an unmodified link after the last matching registration is revoked. Missing, edited or replaced links are left for review. Other registrations are independent. A diagnostic result of `installed` means the managed skill is present and unchanged. Confirm separately that the intended bot host can read it. For new bot workspaces, doctor also reports missing or linked role files and procedures in `bot.missing` and returns exit 2 if any need attention. Preview new-bot again to restore missing files.
 
 Startup resolves an **absolute** working directory to its Git root and common directory. The listed worktrees, filesystem identity of the common directory, local project ID, selected agent and profile must agree. There is no match by basename, remote URL or fallback working directory. A new checkout in a reused path does not inherit the old preference. Linked worktrees intentionally share context and the review ledger. Register only trusted worktrees. The identity check protects against accidental reuse, not malicious local code.
 
 ## Installation and host delivery
 
 1. Preview shows the exact target, scope, executable, host settings, private files, policy and initial preference. Application compares a confirmation digest with the current inputs including previous settings. Existing notes are preserved. The CLI cannot tell who entered a confirmation value.
-2. Setup stages runtime modules, installs coordinator files, backs up changed host JSON and updates the registry under a local lock. A new registration becomes visible last. There is no transaction spanning host settings and private files.
+2. Setup stages runtime modules, provisions only the selected bot files, backs up changed host JSON and updates the registry under a local lock. A new registration becomes visible last. Newly added, unchanged bot files are rolled back if setup fails before the registry commit. There is no transaction spanning host settings and private files.
 3. Claude Code's [SessionStart and SubagentStart](https://code.claude.com/docs/en/hooks) and Codex CLI's [SessionStart](https://learn.chatgpt.com/docs/hooks) call the same selector. Claude child injection is limited to general-purpose and claude subagents. Other child types are not enrolled. Unknown inputs are silent.
 4. The renderer checks the approved base file, combines it with active facts and decisions, and includes a revision tied to the content, project, agent and profile. The entire context including its header must fit in 3,000 UTF-8 bytes. A missing, symlinked, example-marked, changed or oversized map is withheld. An initial map with no preference contains a project heading.
 5. Real session starts with an ID can record a receipt containing a hashed key, revision, event type and time. A subagent never overwrites the parent's receipt. No prompts or session transcripts are collected. An unavailable receipt is unknown. Retention is bounded to 128 recent valid keys.
@@ -54,6 +63,6 @@ Only the checks, outcome and failure labels are saved for a task. Actual worker 
 - Review the settings path in the preview. If the profile is wrong, run from the correct environment. Do not copy credentials or force a trust decision. If a chat opened before installation or a rule change, open a new one.
 - For a changed base map, restore the original or run `review-map`, inspect the new contents and pass the returned value with `--confirm` after approval. A changed profile, duplicate hook or edited command requires manual inspection. Never restore a whole backup over newer edits without review.
 - For interrupted writes, examine `.setup-lock` inside the private home and any adjacent `.adapter.tmp` in the host settings directory. Check for live writers before moving stale artifacts aside. Never remove personal maps as a repair step.
-- To upgrade 0.1, disconnect every registration using the original installed 0.1 CLI and profile before adding the new hook. Confirm the preserved base map in the new setup preview. Keep the previous runtime. Existing custom coordinator files are preserved, so review their versioned command paths. Do not downgrade an active 0.2 ledger into an older release. Older versions do not read reviewed additions.
+- To upgrade 0.1 or 0.2, disconnect each registration using the original installed CLI, profile and hook scope before connecting the new release. Keep the previous runtime until you verify the replacement. Choose new-bot to reuse the managed workspace, or agent-only to leave it untouched. Review any preserved custom instructions for older version paths. Do not downgrade a reviewed ledger to a release that cannot read it.
 - Run disconnect for each selected agent, and each local worktree when using local mode. Notes, backups and coordinator files remain. A missing checkout or a removed Node version may require manual removal of only the identified hook groups. Local excludes are retained to prevent accidental Git exposure.
 - Test with `node --test test/*.test.mjs` and `node src/cli.mjs demo`. Test hosts with disposable profiles and synthetic preferences. Never upload private maps, credentials or host session logs.

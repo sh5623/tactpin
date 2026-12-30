@@ -1,5 +1,9 @@
 # Release plan
 
+## 0.3.0 · Choose how to connect
+
+Choose an existing bot, a new local bot workspace, or just the coding agent. The choice is scoped to a project and coding tool. Review the file plan before installing. Diagnose the bot skill separately from the host's session hook. Disconnect only the unchanged skill for that connection.
+
 ## 0.2.0 · Local delegation
 
 - Install a private coordinator folder alongside the versioned runtime. Keep custom instructions, task records and maps outside the source checkout.

@@ -2,9 +2,9 @@
 
 The coordinator is a role that runs in your existing agent host. It can work outside any registered repository. Every operation targets an absolute Git project and agent profile explicitly. Use the same HOME and profile as the installation. There is no background service.
 
-## Start a coordinator
+## Pick the right starting point
 
-1. Open `~/.tactpin/coordinator` in a new local agent session. The installer also puts the procedures in its `skills/` directory. An existing bot can read the procedures without replacing its own home.
+1. If you connected an **existing bot**, ask it to load the `bot.skill` path in the setup receipt. If you created a **new bot workspace**, open `~/.tactpin/coordinator` in a fresh session. If you chose **coding agent only**, use the CLI from your project without a separate bot. Installing a skill does not automatically activate it in every host.
 2. Ask the coordinator to handle a task against one registered checkout. State the result you expect. A worker's prompt may include the project's private map. Only send it to a trusted worker authorized for that project.
 3. For Orca, launch a fresh Claude session in the correct worktree. Send the `prompt` field as one message using the host's chat API. Treat it as data, never interpolate it into a shell command. Use the final answer as input to `verify`. No service access, email, deployment, scheduler or live bot configuration is granted by this installation.
 
@@ -14,7 +14,7 @@ Set `project` to an enrolled checkout. This example uses synthetic data. Store r
 
 ```sh
 project="$(git rev-parse --show-toplevel)"
-cli="$HOME/.local/share/tactpin/releases/0.2.0/cli.mjs"
+cli="$HOME/.local/share/tactpin/releases/0.3.0/cli.mjs"
 tp() { node "$cli" "$@" --agent claude --project "$project"; }
 tp context
 tp status

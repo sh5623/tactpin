@@ -41,7 +41,7 @@ function fixture(t) {
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   }
-  const setup = ['setup', ...target, '--id', 'shop', '--local'];
+  const setup = ['setup', ...target, '--id', 'shop', '--local', '--mode', 'agent-only'];
   function install(text) {
     const args = text ? [...setup, '--rule-stdin'] : setup;
     const preview = json(args, text, source);

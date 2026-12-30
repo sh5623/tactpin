@@ -11,12 +11,14 @@ import { deliveryStatus, recordDelivery } from './delivery.mjs';
 import { actions, workflow } from './workflow.mjs';
 import { isatty } from 'node:tty';
 import { profilePath } from './adapter.mjs';
+import { onboarding } from './onboarding.mjs';
+import { interactive } from './wizard.mjs';
 
 const [action, ...args] = process.argv.slice(2);
 const print = value => console.log(JSON.stringify(value, null, 2));
 
 function check(options) {
-  const { summary } = plan(options);
+  const { summary } = plan({ ...options, inspectOnly: true });
   if (summary.hook !== 'installed' || summary.map !== 'preserve') throw Error('Registration or agent hook missing.');
   const input = { hook_event_name: 'SessionStart', source: 'startup', cwd: options.project };
   const { brain } = paths(options.home);
@@ -34,10 +36,14 @@ function check(options) {
   const host = deliveryStatus(brain, { id: summary.id, agent: options.agent, profile: summary.profile,
     sessionId: options.session, observed: options.observed, revision });
   if (host.state === 'stale' || (host.state === 'unknown' && (options.session || options.observed))) process.exitCode = 2;
+  if (summary.bot && (summary.bot.state !== 'installed' || summary.bot.missing?.length)) process.exitCode = 2;
   return { agent: options.agent, id: summary.id, configured: true, delivery: 'verified locally',
+    onboardingMode: summary.onboardingMode, bot: summary.bot,
     bytes: Buffer.byteLength(wanted.hookSpecificOutput.additionalContext), unrelatedBytes: 0,
     settings: summary.settings, profile: summary.profile, revision, host,
-    next: host.state === 'current' ? 'Observed revision matches.' : 'Open a fresh session and compare the reported revision with doctor --observed.' };
+    next: summary.bot && summary.bot.state !== 'installed' ? 'Review the bot skill. Existing edits will not be overwritten.'
+      : summary.bot?.missing?.length ? 'Review missing or linked workspace files. Preview new-bot again to restore missing files.'
+      : host.state === 'current' ? 'Observed revision matches.' : 'Open a fresh session and compare the reported revision with doctor --observed.' };
 }
 
 function demo() {
@@ -49,7 +55,7 @@ function demo() {
       execFileSync('git', ['init', '-q', '--template=', project], { env: {
         HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       } });
-      const options = { project, home, env: {}, agent: 'claude', id };
+      const options = { project, home, env: {}, agent: 'claude', id, mode: 'new-bot' };
       if (rule) {
         plan(options).apply(rule);
         check(options);
@@ -88,11 +94,12 @@ function stdin() {
   return text;
 }
 
-function main() {
+async function main() {
   if (!action || action === '--help' || action === 'help') {
     console.log(name + ' ' + version + '\n' + [
       'node src/cli.mjs demo',
-      'node src/cli.mjs setup --project /absolute/path --id shop --agent claude|codex [--local] [--rule-stdin] [--auto-facts|--manual-facts] [--apply --confirm TOKEN]',
+      'node src/cli.mjs onboard [--lang en|ko] [--project /absolute/path [--agent claude|codex] [--id shop] [--local]]',
+      'node src/cli.mjs setup --mode existing-bot|new-bot|agent-only [--bot-home /absolute/bot] --project /absolute/path --id shop --agent claude|codex [--local] [--rule-stdin] [--auto-facts|--manual-facts] [--apply --confirm TOKEN]',
       'node src/cli.mjs doctor --project /absolute/path --agent claude|codex [--local] [--observed REVISION] [--session ID]',
       'Use --project and --agent on every workflow command:',
       'context | inbox < proposal.json | queue | review --item ID | status | review-map [--confirm TOKEN]',
@@ -105,6 +112,16 @@ function main() {
   }
   if (process.platform === 'win32' || Number(process.versions.node.split('.')[0]) < 20) {
     throw Error('Requires Node 20+ on macOS, Linux or WSL.');
+  }
+  if (action === 'onboard') {
+    const str = { type: 'string' };
+    const { values } = parseArgs({ args, options: {
+      lang: str, project: str, agent: str, id: str, local: { type: 'boolean' },
+    } });
+    if (values.project) {
+      return interactive({ ...values, home: realpathSync(homedir()), env: process.env });
+    }
+    return print(onboarding(values.lang));
   }
   const schema = { agent: { type: 'string' } };
   if (['setup', 'doctor', 'disconnect', ...actions].includes(action)) schema.project = { type: 'string' };
@@ -119,6 +136,8 @@ function main() {
   if (action === 'verify') schema.task = { type: 'string' };
   if (['setup', 'disconnect'].includes(action)) schema.apply = { type: 'boolean' };
   if (action === 'setup') {
+    schema.mode = { type: 'string' };
+    schema['bot-home'] = { type: 'string' };
     schema.id = { type: 'string' };
     schema['rule-stdin'] = { type: 'boolean' };
     schema['auto-facts'] = { type: 'boolean' };
@@ -139,7 +158,10 @@ function main() {
     }
     return;
   }
-  const options = { ...opts, home, env: process.env };
+  const options = { ...opts, home, env: process.env, botHome: opts['bot-home'] };
+  if (action === 'setup' && opts.mode === undefined && !opts.apply && opts['bot-home'] === undefined && !opts['rule-stdin']) {
+    return print({ ...onboarding(), applied: false });
+  }
   if (!opts.agent || !opts.project) throw Error('Supply --agent and --project. See --help.');
   if (actions.includes(action)) {
     const input = ['delegate', 'inbox'].includes(action) ? JSON.parse(stdin()) : action === 'verify' ? stdin() : undefined;
@@ -162,7 +184,7 @@ function main() {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   if (action !== 'hook') {
     console.error(error instanceof SyntaxError ? 'Invalid JSON. Review local files.' : error.message);

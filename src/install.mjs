@@ -9,11 +9,12 @@ import { planAdapter } from './adapter.mjs';
 import { agents, checkout, mapPath, mapText, overlaps, plainFile, registry, render, validId } from './projects.mjs';
 import { name, version } from './identity.mjs';
 import { fingerprint } from './records.mjs';
-import { provisionCoordinator } from './coordinator.mjs';
+import { botStatus, planBot } from './bot.mjs';
+import { validateMode } from './onboarding.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url));
 const modules = ['adapter', 'cli', 'identity', 'install', 'projects', 'records', 'workflow',
-  'coordinator', 'tasks', 'evaluate', 'delivery'].map(n => n + '.mjs');
+  'coordinator', 'tasks', 'evaluate', 'delivery', 'bot', 'onboarding', 'wizard'].map(n => n + '.mjs');
 const areas = ['areas', 'judgment', 'lessons', 'loops', 'inbox', 'evals'];
 const stat = p => lstatSync(p, { throwIfNoEntry: false });
 const mkdir = p => mkdirSync(p, { recursive: true, mode: 0o700 });
@@ -84,8 +85,10 @@ function localExclusion(root, common, file, remove) {
   } };
 }
 
-export function plan({ home, env, agent, project, id, remove = false, local = false, autoFacts }) {
+export function plan({ home, env, agent, project, id, remove = false, local = false, autoFacts,
+  mode, botHome, inspectOnly = false }) {
   if (!agents.includes(agent)) throw Error('Choose exactly one agent: claude or codex.');
+  if (!inspectOnly && !remove) validateMode({ mode, botHome });
   const { brain, runtime } = paths(home);
   const { root, common, identity } = checkout(project);
   if (overlaps(root, source)) throw Error('Select your project, outside the engine checkout.');
@@ -122,6 +125,11 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
   }
   if (remove && !match) throw Error('This checkout is not registered.');
   const entry = match ?? { id, common, identity, agents: [] };
+  const previousLink = entry.onboarding?.[agent];
+  const link = inspectOnly || remove ? null : planBot({
+    mode, botHome, agent, id, local, home, brain, runtime, source, root, common, script,
+    profile: adapter.profile, previous: previousLink,
+  });
   const roots = entry.localRoots ?? [];
   if (local && remove && !roots.includes(root) && entry.agents.includes(agent)) throw Error('No local hook registered in this worktree.');
   if (local) entry.localRoots = remove ? roots.filter(p => p !== root) : [...new Set([...roots, root])];
@@ -129,6 +137,9 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
   if (!match) db.projects.push(entry);
   if (remove && !(local && entry.localRoots.length)) entry.agents = entry.agents.filter(a => a !== agent);
   else if (!entry.agents.includes(agent)) entry.agents.push(agent);
+  const detach = remove && !!previousLink && !entry.agents.includes(agent);
+  if (detach) delete entry.onboarding[agent];
+  if (link) (entry.onboarding ??= {})[agent] = link.record;
   const remains = db.projects.some(p => p.agents.includes(agent));
   const keep = !local && remove && remains;
   if (remove && !remains) delete db.profiles[agent];
@@ -148,15 +159,23 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
       render(id, base);
     }
   }
+  const bot = link ? link.bot : botStatus(previousLink, brain, id, agent);
+  const onboardingMode = link?.record.mode ?? previousLink?.mode ?? null;
   const summary = { version, agent, id, checkout: root, engine: runtime, privateMap: file,
+    registry: join(brain, 'projects.json'),
+    createDirectories: remove ? [] : [brain, ...areas.map(a => join(brain, a))].filter(dir => !stat(dir)),
+    installModules: !remove && !stat(runtime) ? modules : [],
     map: match ? 'preserve' : 'create', settings: adapter.file, profile: adapter.profile,
-    mode: local ? 'local' : 'user', exclude: exclusion?.exclude, coordinator: join(brain, 'coordinator'),
+    mode: local ? 'local' : 'user', exclude: exclusion?.exclude,
+    onboardingMode, bot, coordinator: onboardingMode === 'new-bot' ? bot.directory : null,
+    ...(remove && bot && { botAction: !detach ? 'shared' : bot.state === 'installed' ? 'remove-skill' : 'preserve' }),
     autoFacts: Boolean(entry.autoFacts), hook: keep ? 'shared' : adapter.status,
     autoFactSource: entry.autoFacts ? 'docs/tactpin-facts.md' : null,
     command: adapter.command, action: remove ? 'disconnect' : 'connect',
     notice: 'Maps can reach the agent provider and logs. Keep approvals enabled for consequential actions. No secrets or standing permissions.' };
 
   function apply(rule = '') {
+    if (inspectOnly) throw Error('Diagnostics are read-only.');
     if (rule && (remove || match)) throw Error('Cannot overwrite a map during setup. Edit the private file instead.');
     if (rule && (/[\x00-\x1f\x7f]/.test(rule) || !rule.trim() || Buffer.byteLength(rule) > 500)) {
       throw Error('Use one nonempty line of at most 500 UTF-8 bytes.');
@@ -174,7 +193,7 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
     const lock = join(brain, '.setup-lock');
     mkdirSync(lock, { mode: 0o700 });
     const temp = join(lock, 'projects.json');
-    let created = false, coordinator;
+    let created = false, botFilesCreated = 0, committed = false;
     try {
       const current = checkout(root);
       if (JSON.stringify(registry(brain)) !== previous || current.common !== common || current.identity !== identity) {
@@ -182,8 +201,8 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
       }
       if (!remove) {
         for (const area of areas) mkdir(join(brain, area));
-        coordinator = provisionCoordinator(brain, script);
         exclusion?.apply();
+        botFilesCreated = link.apply();
         if (!match) { create(file, initial); created = true; }
       }
       const changed = JSON.stringify(db) !== previous;
@@ -191,10 +210,14 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
       // Publish a new mapping last. A half-installed hook has no new data to deliver.
       const receipt = keep ? { changed: false, backup: null } : adapter.apply();
       if (changed) renameSync(temp, join(brain, 'projects.json'));
+      committed = true;
       created = false;
+      const botResult = detach ? botStatus(previousLink, brain, id, agent, true) : bot;
       return { ...summary, applied: true, registrationChanged: changed, settingsChanged: receipt.changed, backup: receipt.backup,
-        coordinatorFilesCreated: coordinator?.created };
+        bot: botResult, botFilesCreated,
+        coordinatorFilesCreated: summary.onboardingMode === 'new-bot' ? botFilesCreated : 0 };
     } finally {
+      if (!committed) link?.rollback();
       if (created) rmSync(file, { force: true });
       rmSync(lock, { recursive: true, force: true });
     }
@@ -206,7 +229,7 @@ export function plan({ home, env, agent, project, id, remove = false, local = fa
     }
     if (rule) render(id, rule);
     return { ...summary, preference: rule.trim() || legacyBase || null, applied: false,
-      confirm: fingerprint(summary, previous, identity, rule, legacyBase, adapter.before).slice(0, 24) };
+      confirm: fingerprint(summary, previous, identity, rule, legacyBase, adapter.before, link?.seal).slice(0, 24) };
   }
   return { summary, apply, preview };
 }

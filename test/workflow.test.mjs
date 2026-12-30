@@ -24,7 +24,7 @@ const fixture = t => {
       assert.equal(p.status, code, action + ' ' + p.stderr);
       return code === 1 ? p.stderr : JSON.parse(p.stdout);
     };
-    const boot = ['--id', name, ...flags];
+    const boot = ['--id', name, '--mode', 'new-bot', ...flags];
     const preview = run('setup', boot);
     run('setup', [...boot, '--apply'], '', 1);
     assert.equal(existsSync(join(brain, 'areas', name + '.md')), false);

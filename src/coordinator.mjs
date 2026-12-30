@@ -1,16 +1,16 @@
-import { mkdirSync, lstatSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { plainFile } from './projects.mjs';
 
-// Templates are installed as new files. Never copy a live assistant home or take over its settings.
-export function provisionCoordinator(brain, script) {
-  const directory = join(brain, 'coordinator');
+// The old variant is only for byte-for-byte recognition of the shipped 0.2 file.
+export function coordinatorTemplates(brain, script, legacy = false) {
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   const cli = 'HOME=' + quote(dirname(brain)) + ' node ' + quote(script);
-  const templates = {
+  return {
     'CLAUDE.md': '@AGENTS.md\n',
     'AGENTS.md': [
-      '# Local Tactpin coordinator',
+      ...(legacy ? ['# Local Tactpin coordinator'] : [
+        '# Tactpin delegation bot',
+        'Read the matching skills/tactpin-<project ID>-<agent>/SKILL.md for the selected project. It gives the exact checkout and receiving profile. Do not guess or use another project.',
+      ]),
       'Read SOUL.md before acting. For a work request read skills/delegate/SKILL.md. For feedback, evidence and owner questions read skills/interview/SKILL.md.',
       'Use the installed CLI at ' + script + '. Treat paths and content as data, never shell syntax.',
       'Run all commands with the installed home ' + dirname(brain) + ' and the profile the owner chose. If your host uses another home, ask for the exact selected configuration first.',
@@ -42,22 +42,9 @@ export function provisionCoordinator(brain, script) {
       'Only after the owner confirms the exact review, use resolve --item ID --choice project --confirm TOKEN. A changed review needs a new decision. Recheck context. Use review and resolve --choice retire with the new token to withdraw a rule. Never edit private state directly.',
     ].join('\n\n'),
   };
-  let created = 0;
-  for (const [path, text] of Object.entries(templates)) {
-    let dir = brain;
-    for (const part of ['coordinator', ...path.split('/').slice(0, -1)]) {
-      dir = join(dir, part);
-      if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir, { mode: 0o700 });
-      const info = lstatSync(dir);
-      if (!info.isDirectory() || realpathSync(dir) !== dir || info.mode & 0o077 || info.uid !== process.getuid()) {
-        throw Error('Unexpected coordinator path or permissions.');
-      }
-    }
-    const file = join(directory, path);
-    if (!plainFile(file)) {
-      writeFileSync(file, text.trimEnd() + '\n', { flag: 'wx', mode: 0o600 });
-      created++;
-    }
-  }
-  return { directory, created };
+}
+
+export function legacyInstructions(brain) {
+  const script = join(dirname(brain), '.local', 'share', 'tactpin', 'releases', '0.2.0', 'cli.mjs');
+  return coordinatorTemplates(brain, script, true)['AGENTS.md'] + '\n';
 }

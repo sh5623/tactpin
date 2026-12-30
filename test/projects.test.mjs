@@ -26,6 +26,7 @@ function fixture(t, agent = 'codex') {
   const command = (argv, input, script = cli) => execFileSync(process.execPath, [script, ...argv],
     { input, env, stdio: 'pipe', encoding: 'utf8' });
   const run = (argv, input, script = cli) => {
+    if (argv[0] === 'setup') argv = [...argv, '--mode', 'agent-only'];
     if (argv[0] === 'setup' && argv.includes('--apply')) {
       const preview = JSON.parse(command(argv.filter(a => a !== '--apply'), input, script));
       return command([...argv, '--confirm', preview.confirm], input, script);
