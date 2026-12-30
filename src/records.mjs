@@ -54,8 +54,8 @@ export function active(state) {
   return state.items.filter(item => item.status === 'applied' && ['decision', 'fact'].includes(item.kind));
 }
 
-export function compose(base, state) {
-  const lines = active(state).map(item => '- ' + item.text);
+export function compose(base, state, workflow) {
+  const lines = active(state).filter(i => !i.workflow || i.workflow === workflow).map(item => '- ' + item.text);
   return lines.length ? base + '\n\nReviewed project notes\n' + lines.join('\n') : base;
 }
 

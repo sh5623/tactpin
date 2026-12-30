@@ -12,15 +12,15 @@ const revisionOK = value => typeof value === 'string' && /^[a-f0-9]{16}$/.test(v
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 
 // A content marker for freshness comparisons, never an authorization token.
-export function stamp(id, text, agent, profile) {
-  return digest([id, text, agent, profile]).slice(0, 16);
+export function stamp(id, text, agent, profile, epoch) {
+  return digest([id, text, agent, profile, epoch]).slice(0, 16);
 }
 
-function sessionKey({ id, agent, profile, sessionId }) {
+function sessionKey({ id, agent, profile, sessionId, epoch }) {
   if (![id, agent, profile, sessionId].every(value =>
     typeof value === 'string' && value.trim() && !/[\x00-\x1f]/.test(value))) return null;
   if (sessionId.length > 512) return null;
-  return digest([id, agent, profile, sessionId]);
+  return digest([id, agent, profile, sessionId, epoch]);
 }
 
 function directory(brain, create) {

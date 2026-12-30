@@ -26,6 +26,12 @@ export function checkPreference(text) {
   }
 }
 
+function directoryIdentity(path) {
+  const s = lstatSync(path, { bigint: true });
+  if (!s.isDirectory()) throw Error('Expected an unlinked directory.');
+  return [s.dev, s.ino, s.birthtimeNs].join('/');
+}
+
 export function checkout(dir) {
   if (typeof dir !== 'string' || !isAbsolute(dir) || /[\r\n\0]/.test(dir)) throw Error('Supply an absolute Git project directory.');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -37,13 +43,17 @@ export function checkout(dir) {
   const common = realpathSync(output[1]);
   // A different folder can contain a .git file pointing at another checkout.
   // Check the reverse relationship as well, including for linked worktrees.
-  const trees = execFileSync('git', ['--git-dir', common, 'worktree', 'list', '--porcelain', '-z'], {
-    env, cwd: common, timeout: 1500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-  }).split('\0');
+  let trees;
+  try {
+    trees = execFileSync('git', ['--git-dir', common, 'worktree', 'list', '--porcelain', '-z'], {
+      env, cwd: common, timeout: 1500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).split('\0');
+  } catch {
+    throw Error('Cannot list worktrees. Check the repository and use Git 2.36+ with worktree list --porcelain -z.');
+  }
   if (!trees.includes('worktree ' + root)) throw Error('Unrecognized worktree root.');
   // A different clone may later replace this one at the same path.
-  const s = lstatSync(common, { bigint: true });
-  return { root, common, identity: [s.dev, s.ino, s.birthtimeNs].join('/') };
+  return { root, common, identity: directoryIdentity(common), rootKey: directoryIdentity(root) };
 }
 
 export function plainFile(file) {
@@ -63,6 +73,7 @@ function validOnboarding(project, brain) {
     if (link.mode === 'agent-only') return Object.keys(link).length === 1;
     if (link.mode !== 'existing-bot' && link.mode !== 'new-bot') return false;
     return path(link.directory) && path(link.project) &&
+      (link.binding === undefined || (typeof link.binding === 'string' && /^[0-9a-f]{64}$/.test(link.binding))) &&
       (link.mode === 'new-bot' ? link.directory === join(brain, 'coordinator') : !overlaps(brain, link.directory)) &&
       typeof link.key === 'string' && !!link.key && typeof link.digest === 'string' && /^[a-f0-9]{64}$/.test(link.digest);
   });
@@ -70,10 +81,10 @@ function validOnboarding(project, brain) {
 
 export function registry(brain) {
   const file = join(brain, 'projects.json');
-  if (!plainFile(file)) return { version: 1, profiles: {}, projects: [] };
+  if (!plainFile(file)) return { version: 2, profiles: {}, projects: [] };
   const data = JSON.parse(readFileSync(file, 'utf8'));
   const ids = new Set(), paths = new Set();
-  if (data.version !== 1 || !Array.isArray(data.projects) || !data.profiles || typeof data.profiles !== 'object' ||
+  if (![1, 2].includes(data.version) || !Array.isArray(data.projects) || !data.profiles || typeof data.profiles !== 'object' ||
       Array.isArray(data.profiles)) throw Error('Unsupported project registry.');
   if (data.notes && (typeof data.notes.directory !== 'string' || !isAbsolute(data.notes.directory) ||
       !['en','ko'].includes(data.notes.lang))) throw Error('Invalid notes directory.');
@@ -85,6 +96,11 @@ export function registry(brain) {
   for (const p of data.projects) {
     if (!validId(p.id) || !isAbsolute(p.common) || !Array.isArray(p.agents) || typeof p.identity !== 'string' ||
         p.agents.some(a => !agents.includes(a) || !data.profiles[a]) || !validOnboarding(p, brain) ||
+        (p.localRoots !== undefined && (!Array.isArray(p.localRoots) ||
+          p.localRoots.some(root => typeof root !== 'string' || !isAbsolute(root) || root !== resolve(root)))) ||
+        (p.epochs !== undefined && (!p.epochs || typeof p.epochs !== 'object' || Array.isArray(p.epochs))) ||
+        (p.localEpochs !== undefined && (!p.localEpochs || typeof p.localEpochs !== 'object' || Array.isArray(p.localEpochs))) ||
+        (p.localKeys !== undefined && (!p.localKeys || typeof p.localKeys !== 'object' || Array.isArray(p.localKeys))) ||
         (p.manual !== undefined && (!Array.isArray(p.manual) || p.manual.some(a => !p.agents.includes(a)))) ||
         ids.has(p.id) || paths.has(p.common)) {
       throw Error('Invalid or ambiguous project registration.');
@@ -111,14 +127,37 @@ export function render(id, text, revision, event = 'SessionStart') {
   return { hookSpecificOutput: { hookEventName: event, additionalContext: output } };
 }
 
-export function binding(brain, agent, dir, profile) {
+// This identifier guards against a stale path or a reused command, not malicious local code.
+// Per-checkout epochs expire a removed local hook without invalidating adjacent checkouts.
+export function enrollment(entry, agent, root, profile) {
+  const local = agent === 'claude' && !!entry.localRoots?.length;
+  if (local && !entry.localRoots.includes(root)) throw Error('No local connection in this worktree.');
+  const rootKey = directoryIdentity(root);
+  if (local && entry.localKeys?.[root] && entry.localKeys[root] !== rootKey) {
+    throw Error('The local worktree was replaced. Preview setup for this checkout again.');
+  }
+  const epoch = local ? entry.localEpochs?.[root] : entry.epochs?.[agent];
+  if (typeof epoch !== 'string' || !epoch) throw Error('This registration predates scoped connections. Upgrade it before use.');
+  const manual = !!entry.manual?.includes(agent);
+  const binding = fingerprint('connection', entry.id, entry.common, entry.identity, agent, profile, root, rootKey, epoch);
+  return { manual, epoch, binding };
+}
+
+export function binding(brain, agent, dir, profile, expected) {
   if (!agents.includes(agent)) throw Error('Select a supported agent.');
   const { root, common, identity } = checkout(dir);
   const db = registry(brain);
   if (!profile || db.profiles[agent] !== profile) throw Error('No connection in this agent profile.');
   const match = db.projects.find(p => p.common === common && p.identity === identity && p.agents.includes(agent));
   if (!match) throw Error('No matching checkout registered for this agent.');
-  return { entry: match, id: match.id, root, brain, profile, agent };
+  const connection = enrollment(match, agent, root, profile);
+  if (expected !== undefined) {
+    const link = match.onboarding?.[agent];
+    if (connection.binding !== expected || link?.binding !== expected || link?.project !== root || link.detached) {
+      throw Error('This bot connection is no longer valid. Review setup again.');
+    }
+  }
+  return { entry: match, id: match.id, root, brain, profile, agent, ...connection };
 }
 
 export function current(bound, state = loadState(bound.brain, bound.id), event = 'SessionStart') {
@@ -126,11 +165,12 @@ export function current(bound, state = loadState(bound.brain, bound.id), event =
   const base = mapText(brain, id);
   if (!entry.base || fingerprint(base) !== entry.base) throw Error('Map changed outside review. Restore it or run review-map first.');
   const text = compose(base, state);
-  const tests = state.items.filter(i => i.kind === 'decision' && i.status === 'applied' && i.checks)
+  const tests = state.items.filter(i => i.kind === 'decision' && i.status === 'applied' && i.checks && !i.workflow)
     .map(i => [i.topic, i.checks]);
-  const revision = stamp(id, tests.length ? [text, tests] : text, agent, profile);
+  const epoch = bound.epoch ?? entry.spaceEpoch;
+  const revision = stamp(id, tests.length ? [text, tests] : text, agent, profile, epoch);
   const hook = render(id, text, revision, event);
-  return { id, agent, revision, text: hook.hookSpecificOutput.additionalContext, hook };
+  return { id, agent, revision, epoch, text: hook.hookSpecificOutput.additionalContext, hook };
 }
 
 // Nothing in the project itself can nominate an area by name.

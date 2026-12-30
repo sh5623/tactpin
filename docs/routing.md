@@ -27,9 +27,23 @@ node "$cli" context --project "$project" --agent claude
 
 ### Change the delivery owner
 
-Older Tactpin releases can read the same registry without recognizing manual mode. Disconnect any older Tactpin hooks before upgrading, including upgrades to manual delivery. A detected old or altered Tactpin command blocks both modes. Inspect the registered command before removing it.
+Older Tactpin releases can read the same registry without recognizing manual mode. Disconnect all older Tactpin hooks before upgrading, including upgrades to manual delivery. A detected old or altered Tactpin command blocks both modes. Inspect the registered command before removing it.
 
 To move an active Tactpin connection to a different delivery mode, disconnect the original enrollment first. Use its original CLI, profile and hook scope, including each enrolled local worktree. To choose Tactpin for automatic delivery, remove the overlapping startup behavior using the previous tool's controls, then preview again. Tactpin does not disable plugins or edit their configuration. An owner may prefer to keep manual delivery when an existing plugin also serves other projects.
+
+## Recover from a Node upgrade
+
+In 0.5, generated hooks and interview scheduler commands resolve Node when they run. Use a trusted PATH containing Node.js 20+ and Git 2.36+ in your terminal, agent host and scheduler. The launcher skips relative entries, package binaries under `node_modules` and directories inside Git project checkouts. It recognizes the conventional `~/.nvm` and `~/.asdf` installation roots and checks the standard system locations `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A missing engine or unavailable Node will silence a startup hook. Run `doctor` from the intended environment and check a fresh session. A scheduler needs a working PATH of its own.
+
+If a 0.4 hook still names a removed Node executable, the new CLI can remove a recognized old registration without running the old command. Use the original project path, profile and hook scope. Stop old watch processes and scheduled jobs before doing this. For example, to preview removal of an old project-local Claude connection, run the following from a reviewed 0.5 checkout.
+
+```sh
+node src/cli.mjs disconnect --project "$project" --agent claude --local
+```
+
+Review the hook, bot skill and settings path. Add `--apply` only if the plan is correct. Omit `--local` for profile installations. The CLI requires matching event groups and the exact historical template for that home, coding tool and CLI. It refuses changed commands and duplicate groups. Keep the previous runtime until all its connections have been removed. Enroll again with 0.5, then regenerate any interview schedule commands from the new receipt. Legacy scheduler text already installed by the owner cannot update itself.
+
+수동 연결에서는 시작 훅과 수신 기록이 없으므로 `context`로 승인한 기준을 확인하고 새 작업자에게 명시적으로 전달하세요. Node 경로가 바뀌어 0.4의 훅을 해제할 수 없다면 기존 계정과 설정 범위를 유지하고 0.5의 해제 미리보기를 사용하세요. 직접 수정한 명령은 자동 제거하지 않습니다. 이전 예약 명령도 새 동기화 안내에 맞게 교체해야 합니다.
 
 ## What the check can see
 

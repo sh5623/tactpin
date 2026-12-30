@@ -1,4 +1,4 @@
-// Black-box checks of the 0.4.0 workspace flow. Every command is the real CLI in a child process.
+// Black-box checks of the workspace flow. Every command is the real CLI in a child process.
 // The engine is copied into a unique temporary folder and started from that copy, the way a
 // downloaded release would be. The repository itself is only read. Each child gets a disposable
 // HOME, an empty working folder and a PATH without executables, so it cannot shell out to Git
@@ -18,7 +18,7 @@ const engine = fileURLToPath(new URL('../src', import.meta.url));
 const id = 'desk';
 const preference = '주간 인계 메모는 환불 지연 건을 맨 앞에 적는다.';
 const init = ['init', '--lang', 'ko', '--id', id, '--rule-stdin'];
-const runtime = '.local/share/tactpin/releases/0.4.0/cli.mjs';
+const runtime = '.local/share/tactpin/releases/0.5.0/cli.mjs';
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 
 function copy(from, to) {

@@ -2,12 +2,27 @@
 
 The coordinator is a role that runs in your existing agent host. It can work outside any registered repository. Choose a named standalone space or an absolute Git project with an agent profile. Use the same HOME and profile as the installation. There is no background service.
 
+## A correction for one workflow
+
+Use a lowercase label such as `orders` on both the correction and the task. The example assumes a standalone `desk` space. Review the preview, then replace TOKEN with the returned confirmation only after agreement.
+
+```sh
+cli="$HOME/.local/share/tactpin/releases/0.5.0/cli.mjs"
+example='{"workflow":"orders","topic":"order","text":"Report failed orders before slow searches.","checks":{"before":[["Order failures","Slow searches"]]}}'
+printf '%s\n' "$example" | node "$cli" teach --space desk
+printf '%s\n' "$example" | node "$cli" teach --space desk --apply --confirm TOKEN
+node "$cli" context --space desk --workflow orders
+printf '%s\n' '{"workflow":"orders","task":"Summarize Slow searches 7 and Order failures 2 with these exact labels."}' | node "$cli" delegate --space desk
+```
+
+Use the returned task ID with `verify`. Named preferences stay out of startup context. The saved task determines the workflow used for verification. A one-time exception can be prepared with `--choice once` on both teach commands and its ID passed as `once` to one matching task. Use the same JSON `workflow` field for queue proposals. Unscoped decisions from older releases stay shared until replaced or retired. A free-text initial preference does not create literal checks. `status.basePreference` describes the base and `additionalApproved` counts approved proposals.
+
 ## One correction without Git
 
 After `init --id desk`, use the installed CLI from any trusted directory. The following example uses invented information. Use stdin without shell interpolation or shell history for personal values.
 
 ```sh
-cli="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
+cli="$HOME/.local/share/tactpin/releases/0.5.0/cli.mjs"
 desk() { node "$cli" "$@" --space desk; }
 desk context
 printf '%s\n' '{"kind":"decision","topic":"priority","text":"Report failed orders before slow searches.","source":"owner feedback","checks":{"before":[["Order failures","Slow searches"]]}}' | desk inbox
@@ -43,7 +58,7 @@ Set `project` to an enrolled checkout. This example uses synthetic data. Store r
 
 ```sh
 project="$(git rev-parse --show-toplevel)"
-cli="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
+cli="$HOME/.local/share/tactpin/releases/0.5.0/cli.mjs"
 tp() { node "$cli" "$@" --agent claude --project "$project"; }
 tp context
 tp status
@@ -95,7 +110,7 @@ tp status
 
 Use the actual final response as plain UTF-8 stdin. A failed check or changed revision returns exit 2, records the outcome and opens one gap with a task reference. Replaying a completed task is rejected. Do not resubmit edited output to turn it green. Inspect the gap, add a correction through inbox with an optional `"gap":"GAP_ID"` field, review it and issue a new task. Close an irrelevant gap with `--choice reject`.
 
-Attach optional `checks` to a decision in `inbox` to keep them for that scope. Every subsequent handoff in that space or project applies all active checks. Add task checks to make them stricter. If no checks are available, the CLI requires explicit task checks. To use a single exception, choose once and include its ID as `once` on exactly one new brief. An exception temporarily supersedes the same topic’s checks. Retiring a preference or changing its checks invalidates earlier briefs.
+Attach optional `checks` to a decision in `inbox` to keep them for that scope. Unscoped checks apply to all handoffs. A named workflow adds its own checks. Add task checks to make them stricter. If no checks are available, the CLI requires explicit task checks. To use a single exception, choose once and include its ID as `once` on exactly one new brief. An exception temporarily supersedes the same topic’s checks. Retiring a preference or changing its checks invalidates earlier briefs.
 
 Checks support nonempty `startsWith` and `endsWith` strings, arrays of `includes` or `excludes` strings, and `before` pairs. Matching is literal, case-sensitive and Unicode NFC normalized. Both terms of a pair must appear in the specified first-occurrence order. Passing these checks establishes only the requested properties. A human or a domain-specific tool still needs to check correctness.
 

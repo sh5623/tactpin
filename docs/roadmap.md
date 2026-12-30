@@ -1,5 +1,9 @@
 # Release plan
 
+## 0.5.0 · Knowledge transfer and connection recovery
+
+Import an existing wiki, review shared and area excerpts, and restore bot references if needed. Attach an assistant without Git or enroll a permanent checkout. Keep checks scoped to the intended workflow. Reconcile changed interview answers and retain a single question sender. Restore independent use after disconnecting.
+
 ## 0.4.0 · Personal work folders
 
 Try one correction without an account. Keep full Markdown notes in a dedicated folder and review the exact excerpt an agent can use. Carry optional checks from a correction to later handoffs. Use a standalone space without Git or attach it to a project. Check for overlapping startup providers and connect an existing interview queue with its own approval. Measure first successful reuse separately from installation.
@@ -19,7 +23,7 @@ This release assumes a trusted local owner and authorized host. It does not esta
 
 ## Next · Better recovery and real usage evidence
 
-- Make moving a checkout, changing profiles and rolling back versions explicit operations with reversible previews. Add retention controls for the private ledger.
+- Measure recovery from folder moves and profile changes. Add retention controls for the private ledger.
 - Let first-time users attempt installation from a single link. Observe activation, the first verified correction and removal in real hosts. Do not infer adoption from synthetic results.
 - Compare repeated explanations per ten similar tasks, wrong autonomous choices and missed confirmations. Use two projects with opposite preferences and repeat with the choices reversed. Report the host versions and failed cases.
 

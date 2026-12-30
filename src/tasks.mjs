@@ -38,17 +38,20 @@ export function delegate(state, context, input) {
   checkScope(state, context);
   const { id: project, revision, agent } = context;
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(k => !['task', 'checks', 'once'].includes(k))) {
+      Object.keys(input).some(k => !['task', 'checks', 'once', 'workflow'].includes(k))) {
     throw Error('Expected task, checks and optionally a one-time decision ID.');
   }
   const task = checkedText(input.task, 8192, 'Task');
   const map = checkedText(context.text, 3000, 'Project context');
   const once = Object.hasOwn(input, 'once') ? oneTime(state.items, project, input.once) : null;
+  if (input.workflow !== undefined && !validId(input.workflow)) throw Error('Invalid workflow ID.');
+  if (once?.workflow && once.workflow !== input.workflow) throw Error('One-time preference belongs to a different workflow.');
   const tests = state.items.filter(i => i.project === project && i.status === 'applied' &&
-    i.kind === 'decision' && i.checks && (!once || once.topic !== i.topic)).map(i => validateChecks(i.checks));
+    i.kind === 'decision' && i.checks && (!i.workflow || i.workflow === input.workflow) &&
+    (!once || once.topic !== i.topic || once.workflow !== i.workflow)).map(i => validateChecks(i.checks));
   if (once?.checks) tests.push(validateChecks(once.checks));
   if (Object.hasOwn(input, 'checks')) tests.unshift(validateChecks(input.checks));
-  if (!tests.length) throw Error('Provide checks or approve a preference with checks first.');
+  if (!tests.length) throw Error('Provide checks or approve a preference with checks first. Example JSON {"task":"Write a report","checks":{"includes":["Impact"]}}');
   const [checks, ...additionalChecks] = tests;
   const id = randomUUID();
   const prompt = [
@@ -60,6 +63,7 @@ export function delegate(state, context, input) {
     'Task\n' + task,
   ].join('\n\n');
   state.tasks.push({ id, project, agent, revision, status: 'pending', checks,
+    ...(input.workflow && { workflow: input.workflow }),
     ...(additionalChecks.length && { additionalChecks }), failures: [], createdAt: now() });
   if (once) once.usedBy = id;
   return { id, prompt, revision };
@@ -86,6 +90,7 @@ export function verify(state, context, taskId, output) {
     const source = 'task:' + task.id;
     state.items.push({
       id: randomUUID(), project: task.project, kind: 'gap', status: 'open',
+      ...(task.workflow && { workflow: task.workflow }),
       topic: stale ? 'Stale handoff' : 'Worker output', source, refs: [source], createdAt: checkedAt,
       text: stale ? 'Project context changed. Delegate again with the current revision.'
         : 'Unmet checks: ' + failures.join(', '),

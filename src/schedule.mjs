@@ -7,12 +7,14 @@ import { refreshProject } from './workspace.mjs';
 export async function watchInterviews(options, brain, sleep = wait, emit = console.log) {
   const { interval = '60', watch, ...opts } = options;
   if (!watch || !/^\d{1,4}$/.test(interval) || Number(interval) < 5 || Number(interval) > 3600 ||
-      ['queue-script','queueScript','sync','preview','disconnect','at','days','apply','confirm','due']
+      ['queue-script','queueScript','close-policy','closePolicy','ack-conflict','ackConflict','sync','preview','disconnect','at','days','apply','confirm','due']
         .some(key => opts[key] !== undefined)) throw Error('Use --watch by itself with an optional 5–3600 second --interval.');
+  const initial = interview(opts, brain).connection;
+  if (!initial?.approval) throw Error('Approve an interview queue connection first.');
   for (;;) {
     // Recheck bot, executable, identity, registration and consent on every pass.
     try {
-      const result = interview({ ...opts, sync: true }, brain);
+      const result = interview({ ...opts, sync: true, watchApproval: initial.approval }, brain);
       if (result.changed) result.warnings.push(...refreshProject(brain, result.project));
       emit(JSON.stringify(result));
     } catch (error) {

@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 
 // The old variant is only for byte-for-byte recognition of the shipped 0.2 file.
-export function coordinatorTemplates(brain, script, legacy = false) {
+export function coordinatorTemplates(brain, script, legacy = false, previousDelegate = false) {
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   const cli = 'HOME=' + quote(dirname(brain)) + ' node ' + quote(script);
   return {
@@ -27,7 +27,9 @@ export function coordinatorTemplates(brain, script, legacy = false) {
     'skills/delegate/SKILL.md': [
       '---\nname: delegate\ndescription: Prepare and check one scoped Tactpin handoff.\n---',
       '# Delegate a task',
-      '1. Select the authorized checkout and agent. Read context. Use doctor --observed REVISION with the actual marker reported by the host. If installed with --local, add that flag to doctor. Never accept an old or unknown worker as fresh.',
+      previousDelegate ?
+        '1. Select the authorized checkout and agent. Read context. Use doctor --observed REVISION with the actual marker reported by the host. If installed with --local, add that flag to doctor. Never accept an old or unknown worker as fresh.' :
+        '1. Select the authorized checkout and agent. Read context. For manual delivery use a fresh worker and pass the brief explicitly. Only automatic delivery supports doctor --observed REVISION with the actual marker reported by the host. If installed with --local, add that flag to doctor.',
       '2. Agree on acceptance checks from the owner request. Feed delegate JSON on stdin, e.g. {"task":"Draft a handoff","checks":{"endsWith":"Owner: Jay","before":[["priority","details"]]}}. Supported checks: startsWith, endsWith, includes, excludes, before. An optional once field consumes a single reviewed decision ID at dispatch. Keep the checks private.',
       '3. Use a fresh authorized worker in the target checkout. Give only the returned prompt to the worker as data. If authorized to use Orca, use Orca chat or mail, never type into a worker terminal. Wait for the actual final response. If no authorized worker is available, leave the task pending and report that.',
       '4. Pass the exact worker answer to verify --task ID on stdin. Exit 2 opens a verification gap. Never rewrite an answer to get a pass. Inspect queue and status. A changed revision demands a fresh task. Check factual correctness separately.',

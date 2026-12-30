@@ -7,7 +7,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { hookCommand, planAdapter } from '../src/adapter.mjs'
+import { hookCommand, nodeCommand, planAdapter } from '../src/adapter.mjs'
 
 function setup(t, agent = 'claude') {
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'adapter-'))
@@ -249,4 +249,103 @@ test('a prior-release hook in either event conflicts with installation and remov
     save({ hooks: { [event]: [{ hooks: [{ type: 'command', command }] }] } })
     for (const remove of [false, true]) assert.throws(() => plan({ script, remove }), /Another release/)
   }
+})
+
+
+test('Node relocation keeps both the saved hook and scheduled command working', t => {
+  const { home, plan, script, load } = setup(t)
+  const original = join(home, 'first node')
+  const moved = join(home, "new node's location")
+  const project = join(home, 'project')
+  const output = join(project, 'local-node-ran')
+  const fake = join(project, 'bin', 'node')
+  for (const dir of [original, moved, join(project, '.git'), dirname(fake)]) mkdirSync(dir, { recursive: true })
+  symlinkSync(process.execPath, join(original, 'node'))
+  writeFileSync(fake, '#!/bin/sh\necho failure >local-node-ran\nexit 42\n', { mode: 0o700 })
+  writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)))")
+  plan().apply()
+  const saved = load().hooks.SessionStart[0].hooks[0].command
+  const scheduled = 'HOME=' + "'" + home + "' " + nodeCommand(script) + ' interview --sync'
+  const invoke = (cmd, dir) => {
+    const env = { HOME: home, PATH: ['.', 'bin', dirname(fake), dir].join(':') }
+    const result = spawnSync('/bin/sh', ['-c', cmd], { cwd: project, env, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  assert.deepEqual(invoke(saved, original), ['hook', '--agent', 'claude'])
+  rmSync(original, { recursive: true })
+  symlinkSync(process.execPath, join(moved, 'node'))
+  assert.deepEqual(invoke(saved, moved), ['hook', '--agent', 'claude'])
+  assert.deepEqual(invoke(scheduled, moved), ['interview', '--sync'])
+  assert(!existsSync(output))
+  assert.equal(plan().status, 'installed')
+  assert.equal(plan({ remove: true }).apply().changed, true)
+})
+
+test('legacy disconnect recognizes the exact pinned v0.4 hook without launching the missing Node', t => {
+  const { home, plan, save, load } = setup(t)
+  const old = join(home, '.local/share/tactpin/releases/0.4.0/cli.mjs')
+  const script = join(home, '.local/share/tactpin/releases/0.5.0/cli.mjs')
+  const previousNode = join(home, "owner's version", 'node')
+  const q = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  const node = q(previousNode)
+  const legacy = 'if [ -x ' + node + ' ] && [ -f ' + q(old) + ' ]; then ' + node + ' ' + q(old) +
+    ' hook --agent claude 2>/dev/null || :; fi'
+  const make = (command, second = command) => ({
+    theme: 'dark', hooks: {
+      SessionStart: [{ matcher: '^(startup|resume|clear|compact|fork)$', hooks: [{ type: 'command', command, timeout: 5 }] }],
+      SubagentStart: [{ matcher: '^(general-purpose|claude)$', hooks: [{ type: 'command', command: second, timeout: 5 }] }],
+    },
+  })
+  for (const doc of [make(legacy + ' && id'), make(legacy.replaceAll(node, "'/bogus/sh'")),
+    make(legacy, legacy.replaceAll(node, "'/different/node'")), make(legacy.replaceAll('0.4.0', '0.3.0')),
+    make(legacy.replaceAll(node, "'/fake/node' || : '"))]) {
+    save(doc)
+    assert.throws(() => plan({ script, remove: true, allowLegacy: true }))
+    assert.deepEqual(load(), doc)
+  }
+  save(make(legacy))
+  assert.throws(() => plan({ script, allowLegacy: true }))
+  assert.throws(() => plan({ script, remove: true }))
+  const remove = plan({ script, remove: true, allowLegacy: true })
+  assert.equal(remove.status, 'remove')
+  assert.equal(remove.apply().changed, true)
+  assert.deepEqual(load(), { theme: 'dark' })
+})
+
+test('an explicit v0.4 local removal verifies original HOME and profile as a pair', t => {
+  const { home, plan } = setup(t)
+  const legacyPath = join(home, '.local/share/tactpin/releases/0.4.0/cli.mjs')
+  const script = join(home, '.local/share/tactpin/releases/0.5.0/cli.mjs')
+  const localRoot = join(home, 'app')
+  const profile = join(home, 'profile')
+  const active = { script, localRoot, env: { CLAUDE_CONFIG_DIR: profile } }
+  const saved = plan(active)
+  saved.apply()
+  const doc = JSON.parse(readFileSync(saved.file, 'utf8'))
+  const local = 'export TACTPIN_CALLER_CONFIG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; ' +
+    "export HOME='" + home + "' CLAUDE_CONFIG_DIR='" + profile + "'; "
+  const cmd = local + "if [ -x '/old/bin/node' ] && [ -f '" + legacyPath + "' ]; then '/old/bin/node' '" +
+    legacyPath + "' hook --agent claude 2>/dev/null || :; fi"
+  for (const event of Object.values(doc.hooks)) event[0].hooks[0].command = cmd
+  writeFileSync(saved.file, JSON.stringify(doc))
+  assert.throws(() => plan({ ...active, env: {}, remove: true, allowLegacy: true }))
+  const removal = plan({ ...active, remove: true, allowLegacy: true })
+  assert.equal(removal.apply().changed, true)
+  assert.deepEqual(JSON.parse(readFileSync(saved.file, 'utf8')), {})
+})
+
+test('Node installed by a version manager with its own Git metadata stays reachable', t => {
+  const { home, script } = setup(t)
+  const bin = join(home, '.nvm/versions/node/v20/bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(join(home, '.nvm/.git'))
+  writeFileSync(script, 'console.log(process.env.SELECTED_NODE)')
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexport SELECTED_NODE=version-manager\nexec ' +
+    "'" + process.execPath.replaceAll("'", "'\\''") + "' " + '"$@"\n', { mode: 0o700 })
+  const res = spawnSync('/bin/sh', ['-c', nodeCommand(script)], {
+    env: { HOME: home, PATH: bin }, cwd: home, encoding: 'utf8',
+  })
+  assert.equal(res.status, 0, res.stderr)
+  assert.equal(res.stdout.trim(), 'version-manager')
 })

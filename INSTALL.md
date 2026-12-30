@@ -1,22 +1,20 @@
-# Install Tactpin 0.4
+# Install Tactpin 0.5
 
-Use Node.js 20+ on macOS, Linux or WSL. No package manager, network daemon or API key is needed for the core. Git 2.35+ is only required for Git project connections. The same guide works from a downloaded folder or the [Tactpin skill](SKILL.md) with its source files.
+Use Node.js 20+ on macOS, Linux or WSL. No package manager, network daemon or API key is needed for the core. Git 2.36+ is only required for Git project connections. The same guide works from a downloaded folder or the [Tactpin skill](SKILL.md) with its source files.
 
 **For agents** — speak the owner's language and preserve their starting folder. If the request is just a link, ask whether they want to inspect or install. Do not install or scan for existing notes without a request. For an explicit request, go directly to the matching step. Never ask the owner to repeat a choice.
 
 ## Start from a reviewed copy
 
-Save the original folder before downloading. Review the release, revision and code. With Git, use the following commands. A downloaded release ZIP works too. In an unpacked copy use `cli="/absolute/path/to/tactpin/src/cli.mjs"`.
+Save the original folder before downloading. Review the source and revision. Use an unpacked 0.5.0 ZIP or skill folder that includes src/. If starting from a URL, first confirm the exact release exists in the [tag list](https://github.com/sh5623/tactpin/tags). A public default branch may be older. Never silently fall back to a different version.
 
 ```sh
 original="$(pwd -P)"
-tmp="$(mktemp -d)"
-git clone --depth 1 --branch v0.4.0 --single-branch https://github.com/sh5623/tactpin.git "$tmp/engine"
-git -C "$tmp/engine" rev-parse HEAD
-cli="$tmp/engine/src/cli.mjs"
+cli="/absolute/path/to/unpacked/tactpin/src/cli.mjs"
+node "$cli" --help
 ```
 
-Stop on any failure. Reuse a reviewed copy of this version when available. Never select the engine or the user's notes folder as the target project. Upgrading users should [disconnect with the previous version first](docs/architecture.md#recovery-and-updates), including before manual setup.
+Confirm that the first line reads `tactpin 0.5.0`. Stop on failure. For a previous version, see [enrollment and recovery](docs/enrollment.md). Reuse a reviewed copy of this version when available. Never select the engine or the user's notes folder as the target project. Upgrading users should [disconnect with the previous version first](docs/architecture.md#recovery-and-updates), including before manual setup.
 
 - **Try one correction** — run `node "$cli" try --scope project --lang en`. Repeat with `once` or `reject` as needed. This compares simulated answers with actual checks in an automatically removed home. It does not call a model.
 - **Make a personal work folder** — follow the next section. No Git or bot is required.
@@ -30,17 +28,21 @@ A person at a terminal may use `node "$cli" onboard --interactive --lang ko` or 
 node "$cli" init --id desk --lang en
 ```
 
-Offer one optional recurring preference with `--rule-stdin`, sent as a single line to both preview and apply through private stdin. The ID defaults to `desk`. Use `--folder "/absolute/path/My Vault/Tactpin"` on first setup to select a dedicated empty or new directory. The default is `~/Tactpin`. Do not point at an existing vault root. Keep notes outside Git, settings, plugin and bot directories. One personal home uses one notes location. Review any sync and sharing settings. Display the preview's `notes`, installed runtime, registry, preference and scope to the owner. Explain that agent prompts may leave their computer.
+Offer one optional recurring preference with `--rule-stdin`, sent as a single line to both preview and apply through private stdin. The ID defaults to `desk`. Choose a short lowercase ID and use `--title "Weekly report"` for the display name. Korean names are supported. Use `--folder "/absolute/path/My Vault/Tactpin"` on first setup to select a dedicated empty or new directory. The suggested default is `~/Tactpin`. If occupied, setup suggests a sibling such as `~/Tactpin Notes`. Always use the actual returned path. Do not point at an existing vault root. Keep notes outside Git, settings, plugin and bot directories. One personal home uses one notes location. Review any sync and sharing settings. Display the preview's `notes`, installed runtime, registry, preference and scope to the owner. Explain that agent prompts may leave their computer.
 
 With the owner's approval repeat the preview with the same inputs, adding `--apply --confirm TOKEN`. Replace TOKEN only with the displayed preview's value. For the default folder, use these commands.
 
 ```sh
 node "$cli" init --id desk --lang en --apply --confirm TOKEN
-installed="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
+installed="$HOME/.local/share/tactpin/releases/0.5.0/cli.mjs"
 node "$installed" context --space desk
 ```
 
 Point the owner to `notes.start`. Show the accepted text. Offer a [first handoff](docs/delegation.md#one-correction-without-git) using the current agent. No hook or bot is installed for a standalone space. `--agent claude` (default) or `--agent codex` selects the recipient of its brief. For an automatic hook later, preview project setup with the same ID. Attaching preserves the note and review ledger. Use `--project` and `--agent` for that ID after attachment. Pending tasks may become stale when the profile changes.
+
+## Transfer an existing knowledge folder
+
+[Migration](docs/migration.md) covers explicit import into the selected notes folder, multiple areas sharing one map, scoped delivery, a separate opt-in bot link with or without Git, and restoration. [한국어 가이드](docs/migration.ko.md)
 
 ## Review a long note
 
@@ -53,7 +55,7 @@ node "$installed" review-map --space desk --lines 1-3,8 --confirm TOKEN
 node "$installed" refresh --space desk
 ```
 
-Use existing one-based lines, in order. Omit `--lines` to review the whole file. Show the previous snapshot, selected lines, outgoing content, byte budget and recipients before confirming. Never choose a subset silently. Editing the draft leaves the approved version active. An edit anywhere in the full draft after preview invalidates its confirmation. Check current notes with `status`, or regenerate the human-readable pages with `refresh`. Check the exact current delivery with `context`. Full Markdown notes can be up to 512 KiB. The approved header, excerpt and active rules together must fit within 3,000 UTF-8 bytes.
+The example assumes a note with at least eight lines. Use existing one-based lines, in order. Omit `--lines` to review the whole file. Show the previous snapshot, selected lines, outgoing content, byte budget and recipients before confirming. Never choose a subset silently. Editing the draft leaves the approved version active. An edit anywhere in the full draft after preview invalidates its confirmation. Check current notes with `status`, or regenerate the human-readable pages with `refresh`. Check the exact current delivery with `context`. Full Markdown notes can be up to 512 KiB. The approved header, excerpt and active rules together must fit within 3,000 UTF-8 bytes.
 
 ## 1. Ask what the owner wants to connect
 
@@ -158,12 +160,12 @@ For a first handoff see [the delegation example](docs/delegation.md). Report wha
 
 ## Change or remove a connection
 
-Use the original host profile and hook scope. Preview disconnect first. To change the bot choice, disconnect that checkout and agent first, including any other locally enrolled worktrees for that agent. Then set it up with the new choice. Other projects and personal preferences remain intact.
+Use the original host profile and hook scope. Preview disconnect first. To change the bot choice, disconnect that checkout and agent first, including any other locally enrolled worktrees for that agent. Then set it up with the new choice. Other projects and personal preferences remain intact. [Connection recovery](docs/enrollment.md) explains safe changes to linked worktrees.
 
 ```sh
-installed="$HOME/.local/share/tactpin/releases/0.4.0/cli.mjs"
+installed="$HOME/.local/share/tactpin/releases/0.5.0/cli.mjs"
 node "$installed" disconnect --project "$project" --agent "$agent"
 node "$installed" disconnect --project "$project" --agent "$agent" --apply
 ```
 
-On final disconnection, an unchanged project skill is removed. Edited, missing or inaccessible skills are reported and never overwritten. The local bot workspace and private notes remain. Removing a link does not erase earlier conversations. Read [the recovery guide](docs/architecture.md#recovery-and-updates) before changing Node, moving a checkout or migrating a bot.
+Stop sync first. Restore any explicit bot path changes and review the queue. On final disconnection, the ID goes back to standalone mode and an unchanged project skill is removed. Edited, missing or inaccessible skills are reported and never overwritten. The local bot workspace and private notes remain. Removing a link does not erase earlier conversations. Read [the recovery guide](docs/architecture.md#recovery-and-updates) before changing Node, moving a checkout or migrating a bot.
