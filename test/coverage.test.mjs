@@ -321,7 +321,7 @@ test('a previous device is kept intact and only its detached backup can be upgra
   cpSync(root, backup, { recursive: true });
   const r = owner(join(base, 'fresh'));
   r.confirm('restore', { root: backup });
-  assert.equal(JSON.parse(readFileSync(join(backup, '.tactpin/state.json'))).schema, 9);
+  assert.equal(JSON.parse(readFileSync(join(backup, '.tactpin/state.json'))).schema, 10);
   assert.equal(readFileSync(ledger, 'utf8'), raw);
   assert.deepEqual(r.run('status').connections, []);
 });

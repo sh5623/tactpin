@@ -89,12 +89,12 @@ test('0.7 upgrade retains all editions, separate references and every visible na
   assert.equal(details.references[0].passages.length, 2);
   assert.ok(!existsSync(root));
   assert.ok(!existsSync(details.backup));
-  assert.match(details.backup, /before-0\.8-[0-9a-f]+\.json$/);
+  assert.match(details.backup, /before-0\.9-[0-9a-f]+\.json$/);
   const result = apply('upgrade', args);
   assert.equal(read(result.backup), previousRegistration);
   assert.equal(statSync(result.backup).mode & 0o777, 0o600);
   assert.deepEqual(snapshot(from), before);
-  assert.equal(data(join(root, ledgerName)).schema, 9);
+  assert.equal(data(join(root, ledgerName)).schema, 10);
   assert.equal(data(registry).root, root);
   assert.deepEqual(run('status').connections, []);
   assert.ok(!existsSync(join(root, 'Inbox/extra.txt')));

@@ -180,7 +180,9 @@ test('one root conflict leaves context, health, and delegation working for anoth
   write(join(two, '.claude/settings.json'), conflict);
   assert.match(fire(path, one, link.command), /Look for missing packages/);
   assert.match(fire(path, tree, link.command), /Look for missing packages/);
-  assert.equal(fire(path, two, link.command), undefined);
+  const blocked = fire(path, two, link.command);
+  assert.match(blocked, /Stop.*hook-conflict/);
+  assert.doesNotMatch(blocked, /Look for missing packages|Pick the opening time/);
   const context = (cwd, input) => JSON.parse(execFileSync(process.execPath, [runtime, 'context'], {
     cwd, input: JSON.stringify(input), env: { ...env, CLAUDE_CONFIG_DIR: path },
     stdio: 'pipe', encoding: 'utf8',
@@ -252,7 +254,7 @@ test('withdrawing the default account leaves its shared command available to syn
   assert.match(fire(account, one, first.link.command), /Look for missing packages/);
   const local = read(next.link.file);
   write(next.link.file, 'changed');
-  assert.equal(fire(account, one, first.link.command), undefined);
+  assert.match(fire(account, one, first.link.command), /Stop.*connection-unavailable/);
   write(next.link.file, local);
   const dispatcher = join(dirname(runtime), 'dispatch.mjs');
   const body = read(dispatcher);
@@ -262,7 +264,7 @@ test('withdrawing the default account leaves its shared command available to syn
   assert.match(fire(account, one, first.link.command), /Look for missing packages/);
   write(settings(account), {});
   assert.equal(run('status').connections.find(c => c.id === 'managed').status, 'missing');
-  assert.equal(fire(account, one, first.link.command), undefined);
+  assert.match(fire(account, one, first.link.command), /Stop.*hook-missing/);
   assert.deepEqual(json(settings(account)), {});
 });
 

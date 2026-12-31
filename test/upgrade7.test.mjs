@@ -92,7 +92,7 @@ test('Korean 0.6 workspace upgrades to English directories and preserves editabl
     ['Inbox', 'Records', 'Shared', 'Sources', 'Start.md', 'Work']);
   assert.equal(read(join(root, 'Work/Development/주문.md')), note);
   const state = data(join(root, ledgerName));
-  assert.equal(state.schema, 9);
+  assert.equal(state.schema, 10);
   assert.equal(state.lang, 'ko');
   assert.match(state.works[1].note.normalize(), /^Work\/Group-[a-f0-9]{10}\/소식\.md$/);
   assert.equal(state.libraries[0].targets[0].note, state.works[1].note);

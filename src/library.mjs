@@ -5,6 +5,7 @@ import { loadState } from './records.mjs';
 import { scanLibrary, transferPlan } from './transfer.mjs';
 import { labels, workBy, addWork } from './pages.mjs';
 import { digest, inside, read, sha, stat } from './vault.mjs';
+import { isRetired } from './retirement.mjs';
 import { alignRanges } from './align.mjs';
 import { suspendSources } from './loop.mjs';
 import { overlaps, validId, checkPreference } from './projects.mjs';
@@ -296,7 +297,7 @@ export function previewUpdate(root, state, input, writes) {
     for (const [g, approved] of withdrawn) {
       if (g.key !== f.key) continue;
       const ranges = alignRanges(before, after, approved.ranges);
-      if (!ranges) continue;
+      if (!ranges || ranges.some((r) => isRetired(after, r.first, r.last))) continue;
       let rendered;
       try {
         rendered = renderRanges(after, retainedPage(f, g.work), g.work, ranges);
@@ -324,7 +325,7 @@ export function previewUpdate(root, state, input, writes) {
       const source = p.sources[0];
       if (source.library !== ref.id || source.key !== f.key) continue;
       const [aligned] = alignRanges(before, after, [source]) ?? [];
-      if (!aligned) continue;
+      if (!aligned || isRetired(after, aligned.first, aligned.last)) continue;
       try {
         const text = reviewedExcerpt(after, retainedPage(f, rule.works[0]), aligned, rule.works[0]);
         if (text.normalize().replace(/\r\n?/g, '\n').trim() !== rule.text) continue;
@@ -489,8 +490,14 @@ export function sources(root, state, input) {
     if (input.key !== undefined && input.key !== f.key) continue;
     const grant = state.grants.find((g) => g.library === ref.id && g.key === f.key && g.work === input.work);
     if (input.by && !grant) continue;
-    const body = checked(root, f);
-    const approved = input.by ? readGrant(body, f, grant) : null;
+    const doc = state.documents?.find((d) => d.library === ref.id && d.key === f.key);
+    const body = doc ? state.bodies?.get(doc.page) : checked(root, f);
+    if (body === undefined) throw Error('Canonical page unavailable. Check documents.');
+    const approved = input.by
+      ? grant.currentPassages
+        ? { passages: grant.currentPassages, text: grant.currentPassages.join('\n\n…\n\n') }
+        : readGrant(body, f, grant)
+      : null;
     const text = approved ? approved.text : body;
     const lines = text.split('\n');
     const line = query ? lines.findIndex((s) => s.normalize().toLowerCase().includes(query)) : -1;
@@ -515,10 +522,10 @@ function excerpt(body, input) {
     throw Error('Select a valid line range.');
   return lines.slice(a - 1, b).join('\n');
 }
-const machine = (line) =>
+export const machine = (line) =>
   /(?:^|[^\w./*-])(?:\/(?:Users|home)\/(?!me(?:\/|$))[^/\s\x60]+\/|[A-Z]:\\Users\\)/i.test(line);
 
-function reviewedExcerpt(body, f, input, target) {
+export function reviewedExcerpt(body, f, input, target) {
   if (f.pendingReview || f.priorHolds?.length) throw Error('Review this edition before approving a passage.');
   if (!f.mode) return excerpt(body, input);
   if (['archive', 'private', 'candidate', 'case'].includes(f.mode))
@@ -635,6 +642,7 @@ export function publish(root, state, input) {
   }
   if (!Number.isInteger(first) || !Number.isInteger(last)) throw Error('Select first and last line.');
   const body = checked(root, f);
+  if (!revoke && isRetired(body, first, last)) throw Error('Check the retirement marker before publishing.');
   const previous = prior ? readGrant(body, f, prior) : null;
   const ranges = replace || !previous ? [] : [...previous.ranges];
   const index = ranges.findIndex((r) => r.first === first && r.last === last);
@@ -672,6 +680,8 @@ export function noteProposal(root, state, input) {
   const body = read(inside(root, w.note));
   if (!Number.isInteger(input.first)) throw Error('Select note lines with first and last.');
   const text = excerpt(body, input);
+  if (isRetired(body, input.first, input.last ?? body.split('\n').length))
+    throw Error('Review the retired selection.');
   return { ...input, text, source: w.id + '@' + sha(body).slice(0, 12) + '#' + input.first };
 }
 
@@ -681,7 +691,9 @@ export function sourceProposal(root, state, input) {
   if (!f || !Number.isInteger(input.first) || !Number.isInteger(input.last))
     throw Error('Select a source and an explicit line range.');
   const work = workBy(state, input.target ?? f.target ?? input.work).id;
-  const text = reviewedExcerpt(checked(root, f), f, input, work);
+  const body = checked(root, f);
+  if (isRetired(body, input.first, input.last)) throw Error('Review the retirement marker before adoption.');
+  const text = reviewedExcerpt(body, f, input, work);
   return {
     ...input,
     work,

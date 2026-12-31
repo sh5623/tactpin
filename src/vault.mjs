@@ -1,4 +1,5 @@
 // One portable knowledge ledger. The device registration, host grants and lock never travel.
+import { commitLocal, recoverBeforeRead, singleWriter } from './recovery.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   lstatSync,
@@ -14,10 +15,10 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { plainFile, overlaps, validId } from './projects.mjs';
 
-export const release = '0.8.0';
+export const release = '0.9.0';
 const source = dirname(fileURLToPath(import.meta.url));
 const modules =
-  'tactpin engine vault pages hook-routes dispatch live brief align inbox upgrade queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
+  'tactpin engine vault pages recovery reader session operations documents retirement hook-routes dispatch live brief align inbox upgrade queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
     .split(' ')
     .map((n) => n + '.mjs');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -126,10 +127,11 @@ function load(root, expected) {
     'dispatches',
   ];
   if (
-    ![6, 7, 8, 9].includes(s.schema) ||
+    ![6, 7, 8, 9, 10].includes(s.schema) ||
+    (s.schema===10 && !Array.isArray(s.documents)) ||
     !['ko', 'en'].includes(s.lang) ||
     !fields.every((f) => Array.isArray(s[f])) ||
-    (s.schema === 9 &&
+    (s.schema >= 9 &&
       (!Array.isArray(s.guides) ||
         !Array.isArray(s.live) ||
         !s.guides.every(
@@ -169,12 +171,13 @@ function load(root, expected) {
 }
 
 export function current(d) {
+  recoverBeforeRead(d);
   if (!plainFile(d.registry)) return null;
   const meta = JSON.parse(read(d.registry, 8 * 1024 * 1024));
   checkRoot(d, meta.root);
   if (!/^[0-9a-f]{64}$/.test(meta.hash)) throw Error('Invalid local registration.');
   const { s } = load(meta.root, meta.hash);
-  if (s.schema !== 9)
+  if (s.schema !== 10)
     throw Error('Use the previous installed CLI on this device or preview upgrade to an unused folder.');
   return {
     root: meta.root,
@@ -208,9 +211,12 @@ export function restore(root) {
     hash,
     state: {
       ...s,
-      schema: 9,
-      guides: s.schema === 9 ? s.guides : [],
-      live: s.schema === 9 ? s.live : [],
+      schema: 10,
+      documents: s.schema === 10 ? s.documents ?? [] : [],
+      caseSuites: s.schema === 10 ? s.caseSuites ?? [] : [],
+      caseResults: s.schema === 10 ? s.caseResults ?? [] : [],
+      guides: s.schema >= 9 ? s.guides : [],
+      live: s.schema >= 9 ? s.live : [],
       memos: s.memos ?? [],
       // Restored legacy notes keep their original layout until explicitly copied.
       layout:
@@ -229,30 +235,12 @@ export function restore(root) {
 }
 
 export function locked(d, run) {
-  make(d.device);
-  const lock = join(d.device, 'lock');
-  try {
-    mkdirSync(lock, { mode: 0o700 });
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    const held = stat(lock);
-    if (held && !held.isDirectory()) throw error;
-    throw Object.assign(Error('Another update is in progress. Retry after it finishes.'), {
-      code: 'TACTPIN_BUSY',
-      retryable: true,
-      retryAfterMs: 250,
-    });
-  }
-  try {
-    return run();
-  } finally {
-    rmdirSync(lock);
-  }
+  return singleWriter(d, run);
 }
 
-// Stage all edits first. A failed side effect restores the prior files. A process interruption
-// between ledger and device replacement leaves a hash mismatch and blocks delivery.
-export function persist(d, root, state, writes, effect, expected) {
+// External actions keep their existing rollback contract. A capture is
+// entirely local and its page joins the ledger and registration transaction.
+export function persist(d, root, state, writes, effect, expected, capture = false) {
   const dir = join(root, '.tactpin');
   safeDir(dir);
   const undo = [];
@@ -285,14 +273,32 @@ export function persist(d, root, state, writes, effect, expected) {
     const ledger = join(root, ledgerName),
       old = plainFile(ledger) ? read(ledger) : null;
     if ((old === null ? null : sha(old)) !== expected) throw Error('Workspace changed during update.');
-    for (const w of writes) save(inside(root, w.key), w.body, w.old);
+    let memo;
+    if (capture) {
+      const w = writes[0],
+        item = state.memos.at(-1);
+      if (
+        effect ||
+        writes.length !== 1 ||
+        w.old !== null ||
+        item?.page !== w.key ||
+        item.hash !== sha(w.body) ||
+        stat(inside(root, w.key))
+      )
+        throw Error('Invalid memo write plan.');
+      memo = { key: w.key, body: w.body };
+    } else {
+      for (const w of writes) save(inside(root, w.key), w.body, w.old);
+    }
     if (effect) undo.push(effect());
     const { connections, sources, readings, ...portable } = state;
     const raw = JSON.stringify(portable) + '\n';
     if (Buffer.byteLength(raw) > 128 * 1024 * 1024)
       throw Error('Workspace size limit reached. Archive older work before continuing.');
-    save(ledger, raw, old);
-    replace(d.registry, JSON.stringify({ root, connections, sources, hash: sha(raw) }) + '\n');
+    const registry = JSON.stringify({ root, connections, sources, hash: sha(raw) }) + '\n';
+    commitLocal(d, raw, registry, expected, memo, () => {
+      undo.length = 0;
+    });
   } catch (e) {
     for (const fn of undo.reverse())
       try {

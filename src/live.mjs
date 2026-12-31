@@ -3,6 +3,7 @@
 import { inside, read, sha, digest, stat } from './vault.mjs';
 import { validId, checkPreference } from './projects.mjs';
 import { validateChecks } from './evaluate.mjs';
+import { isRetired } from './retirement.mjs';
 import { secretsIn } from './transfer.mjs';
 
 const start = (id) => '<!-- tactpin:' + id + ' -->';
@@ -39,6 +40,9 @@ const block = (body, id) => {
     throw Error('Missing or ambiguous block.');
   const content = lines.slice(open + 1, close).join('\n');
   if (marker.test(content)) throw Error('Nested block.');
+  const plain = lines.filter(line=>!marker.test(line)).join('\n');
+  const first = lines.slice(0,open).filter(line=>!marker.test(line)).length + 1;
+  if (isRetired(plain,first,first+close-open-2)) throw Error('Retired block.');
   return clean(content);
 };
 

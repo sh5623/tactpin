@@ -1,4 +1,4 @@
-// Copy a 0.6 or 0.7 workspace to a new English layout. Never move or edit the old folder.
+// Copy a 0.6–0.8 workspace to a new English layout. Never move or edit the old folder.
 // Device-only registrations cannot travel with the copy.
 import { dirname, join } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -20,6 +20,7 @@ import {
 import { overlaps, plainFile } from './projects.mjs';
 import { buildPages, groupFolder, labels, locate } from './pages.mjs';
 import { restoreGrants } from './library.mjs';
+import { readLive } from './live.mjs';
 
 // 0.7 added editable Inbox pages. Handwritten Markdown can be unregistered
 // until triage. Walk it explicitly instead of relying on ledger rows alone.
@@ -77,10 +78,16 @@ export function prepareUpgrade(d, { from, root, confirm, ...rest }) {
   const { state: s, hash } = restore(from);
   const raw = read(inside(from, ledgerName));
   const schema = JSON.parse(raw).schema;
-  if (sha(raw) !== hash || (meta && meta.hash !== hash) || ![6, 7, 8].includes(schema))
-    throw Error('Use an intact 0.6 or 0.7 workspace and matching registration.');
+  if (sha(raw) !== hash || (meta && meta.hash !== hash) || ![6, 7, 8, 9].includes(schema))
+    throw Error('Use an intact 0.6, 0.7 or 0.8 workspace and matching registration.');
   locate(from, s);
   const references = restoreGrants(from, s);
+  // Resolve the live blocks before remapping any old paths. Bind the preview
+  // and the copied bytes to the same work notes, including unshared text.
+  const liveWorks = new Set(s.live.map(row => row.work));
+  const notes = new Map(s.works.filter(w => liveWorks.has(w.id))
+    .map(w => [w.id, sha(read(inside(from, w.note), 2 * 1024 * 1024))]));
+  s.readings = readLive(from, s);
   const writes = [],
     destinations = new Set();
   const copy = (source, key, expected) => {
@@ -101,9 +108,9 @@ export function prepareUpgrade(d, { from, root, confirm, ...rest }) {
     const parts = work.note.split('/');
     const folder = parts.slice(1, -1).map(groupFolder);
     const name = parts.at(-1);
-    work.note = copy(work.note, join('Work', ...folder, name));
+    work.note = copy(work.note, join('Work', ...folder, name), notes.get(work.id));
   }
-  const inboxFiles = schema === 8 ? copyInbox(from, s, copy) : 0;
+  const inboxFiles = schema >= 8 ? copyInbox(from, s, copy) : 0;
   // Preserve immutable edition numbers. Flattening the current library into
   // the first directory would destroy history and misroute future updates.
   const pages = new Map();
@@ -137,7 +144,7 @@ export function prepareUpgrade(d, { from, root, confirm, ...rest }) {
       throw Error('Invalid imported memo reference.');
     memo.page = match.page;
   }
-  const backup = meta ? join(d.device, 'before-0.8-' + digest(registry).slice(0, 16) + '.json') : null;
+  const backup = meta ? join(d.device, 'before-0.9-' + digest(registry).slice(0, 16) + '.json') : null;
   s.layout = 'english';
   s.views = {};
   s.sequence++;
@@ -160,9 +167,12 @@ export function prepareUpgrade(d, { from, root, confirm, ...rest }) {
     })),
     active: s.rules.filter((r) => r.active),
     references,
+    guides: s.guides,
+    liveBindings: s.live,
+    readings: s.readings,
     files: writes.map((w) => w.key),
     scope:
-      'Copies registered notes, archived editions and visible 0.7 Inbox Markdown. Generated views including Inbox/README.md are rebuilt. Other files and edited views stay in the original folder. Reconnect hosts after review.',
+      'Copies registered notes, live blocks and guides, archived editions and visible Inbox Markdown from 0.7 and 0.8. Generated views including Inbox/README.md are rebuilt. Other files and edited views stay in the original folder. Reconnect hosts after review.',
   };
   const token = digest([release, d.home, runtime.digest, hash, registry, details, writes.map((w) => sha(w.body))]);
   if (!confirm) return { preview: true, action: 'upgrade', details, confirm: token };

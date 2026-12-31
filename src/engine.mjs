@@ -1,3 +1,7 @@
+import { checkSession, outputPath } from './session.mjs';
+import { failureBrief, readHint, offlineWarning } from './reader.mjs';
+import { lint, usage, recordUsage, evaluateCases, scoreCases, setCases } from './operations.mjs';
+import { projectDocuments, documentAction, documentSummary, boundRule, editable } from './documents.mjs';
 import { readLive, setLive, liveSource } from './live.mjs';
 import { renderBrief, setGuide } from './brief.mjs';
 import { capture, weekly, triage, withCaptureLock } from './inbox.mjs';
@@ -36,7 +40,7 @@ import {
   sources,
 } from './library.mjs';
 import { operate } from './loop.mjs';
-import { diagnoseLink, hookWork, linkStatus, planLink } from './connectors.mjs';
+import { diagnoseLink, hookSelection, hookWork, linkStatus, planLink } from './connectors.mjs';
 
 const roles = ['read', 'delegate', 'propose', 'verify', 'notify'];
 const rights = {
@@ -65,6 +69,14 @@ const controlled = [
   'update',
   'triage',
   'guide',
+  'cases',
+  'score',
+  'make-editable',
+  'promote',
+  'mark',
+  'revise',
+  'share',
+  'extend',
   'live',
   'correct',
   'legacy',
@@ -295,10 +307,22 @@ function execute(d, action, i, origin) {
         hash: expected,
       };
       s.readings = readLive(root, s);
+      projectDocuments(root, s);
+      if (s.projection?.issues.some((i) => i.reason === 'document-unavailable'))
+        throw Error('Restore requires intact canonical documents.');
+      const originals = restoreGrants(root, s);
+      const active = s.projection ?? s;
+      const references = active.grants.map((g) =>
+        g.currentPassages
+          ? { ...g, passages: g.currentPassages, text: g.currentPassages.join('\n\n…\n\n') }
+          : originals.find((o) => o.library === g.library && o.key === g.key && o.work === g.work),
+      );
+      result.grants = references.length;
       review = {
+        documents: documentSummary(s),
         ...result,
-        active: s.rules.filter((r) => r.active),
-        references: restoreGrants(root, s),
+        active: active.rules.filter((r) => r.active),
+        references,
         guides: s.guides,
         liveBindings: s.live,
         readings: s.readings,
@@ -309,7 +333,8 @@ function execute(d, action, i, origin) {
       const lang = input.lang ?? 'en';
       if (!['ko', 'en'].includes(lang)) throw Error('Use ko or en.');
       s = {
-        schema: 9,
+        schema: 10,
+        documents: [],
         guides: [],
         live: [],
         layout: 'english',
@@ -347,6 +372,20 @@ function execute(d, action, i, origin) {
     if (!old) throw Error('Use start first or restore a trusted folder.');
     allow(d, s, action, input, origin);
     if (action !== 'capture') s.readings = readLive(root, s, input.by ? input.work : undefined);
+    if (action !== 'capture') projectDocuments(root, s);
+    if (action === 'lint') return lint(root, s, input, execute(d, 'weekly', input));
+    if (action === 'usage') return usage(d, s, input);
+    if (action === 'eval') return evaluateCases(s, input);
+    if (action === 'documents') return documentSummary(s, input);
+    if (action === 'session') {
+      const c = connection(s, input.id);
+      if (!c || c.delivery !== 'hook' || !c.works.includes(input.work))
+        throw Error('Choose a hook and its registered work.');
+      return checkSession(d, c, input.work, input.cwd, input.session, {
+        ...workContext(s, input.work),
+        lang: s.lang,
+      });
+    }
     if (action === 'probe') {
       const c = connection(s, input.id);
       if (!c || c.delivery !== 'hook') throw Error('Select a registered hook by ID.');
@@ -359,7 +398,7 @@ function execute(d, action, i, origin) {
           return {
             work,
             revision: ctx.revision,
-            brief: renderBrief(ctx, s.lang).diagnostics,
+            brief: renderBrief(ctx, s.lang, readHint(c, ctx)).diagnostics,
             lastOutput: latestOutput(d, c, work, input.cwd),
             acknowledged: s.receipts.some(
               (r) =>
@@ -382,6 +421,7 @@ function execute(d, action, i, origin) {
           conditions: g.required.length + g.requiredRules.length,
         })),
         connections: s.connections.map((c) => ({ ...c, status: linkStatus({ ...d, input: c }) })),
+        documents: s.documents.length,
         libraries: s.libraries.map((l) => ({ id: l.id, work: l.work, files: l.files.length })),
         routes: s.routes,
         sequence: s.sequence,
@@ -396,7 +436,11 @@ function execute(d, action, i, origin) {
       )) {
         const { routes } = diagnoseLink({ ...d, input: c, work: input.work });
         for (const route of routes.filter((r) => r.status !== 'installed'))
-          report.issues.push({ work: route.work, connection: c.id, reason: route.reason ?? 'route-unavailable' });
+          report.issues.unshift({
+            work: route.work,
+            connection: c.id,
+            reason: route.reason ?? 'route-unavailable',
+          });
       }
       for (const g of s.guides.filter((g) => !input.work || input.work === g.work)) {
         const { guide } = workContext(s, g.work);
@@ -408,10 +452,13 @@ function execute(d, action, i, origin) {
             missingRules: guide.missingRules,
           });
       }
+      for (const issue of s.projection?.issues ?? [])
+        if (!input.work || issue.works.includes(input.work)) report.issues.unshift(issue);
       return report;
     }
     if (action === 'history') return previous(root, s, input, action);
-    if (action === 'sources') return input.library === '@live' ? liveSource(s, input) : sources(root, s, input);
+    if (action === 'sources')
+      return input.library === '@live' ? liveSource(s, input) : sources(root, s.projection ?? s, input);
     if (action === 'coverage') return coverage(root, s, input);
     if (action === 'audit') return audit(root, s, input);
     if (action === 'context') return workContext(s, input.work);
@@ -449,6 +496,20 @@ function execute(d, action, i, origin) {
       if (s.live.length) s.readings = readLive(root, s);
     }
     switch (action) {
+      case 'cases':
+        review = result = setCases(s, input);
+        break;
+      case 'score':
+        ({ result, review } = scoreCases(s, input));
+        break;
+      case 'make-editable':
+      case 'promote':
+      case 'mark':
+      case 'revise':
+      case 'extend':
+      case 'share':
+        review = result = documentAction(root, s, action, input, writes);
+        break;
       case 'refresh':
         result = { root };
         break;
@@ -500,7 +561,11 @@ function execute(d, action, i, origin) {
         result = observation(s, action, input);
         break;
       case 'guide':
-        review = result = setGuide(s, input);
+        if (s.projection) {
+          s.guides ??= [];
+          const view = { ...s, grants: s.projection.grants, rules: s.projection.rules };
+          review = result = setGuide(view, input);
+        } else review = result = setGuide(s, input);
         break;
       case 'live':
         review = result = setLive(root, s, input, writes);
@@ -520,6 +585,7 @@ function execute(d, action, i, origin) {
           throw Error('Resolve the existing question before a direct correction.');
         const proposal = operate(s, 'propose', { work, topic, text, checks, source: 'Direct owner correction' });
         const current = s.rules.find((r) => r.id === proposal.rule);
+        if (current && boundRule(s, current.id)) throw Error('Edit the canonical document or use revise.');
         if (current && (current.works.length !== 1 || (current.checks && !checks)))
           throw Error('Review shared decisions and existing checks explicitly.');
         if (s.questions.find((q) => q.id === proposal.question)?.proposals.length !== 1)
@@ -549,6 +615,8 @@ function execute(d, action, i, origin) {
         review = result.review;
         break;
       case 'update':
+        if (editable(s, input.library))
+          throw Error('This library is maintained locally. Edit its canonical notes instead.');
         result = previewUpdate(root, s, input, writes);
         review = result;
         break;
@@ -556,13 +624,16 @@ function execute(d, action, i, origin) {
         result = previewImport(root, s, input, writes, newIds);
         break;
       case 'organize':
+        if (editable(s, input.library)) throw Error('Use share on a canonical section.');
         result = organize(root, s, input, newIds);
         review = result;
         break;
       case 'assign':
+        if (editable(s, input.library)) throw Error('Use share on a canonical section.');
         result = assign(s, input);
         break;
       case 'publish':
+        if (editable(s, input.library, input.key)) throw Error('Use share on a canonical section.');
         result = publish(root, s, input);
         break;
       case 'legacy':
@@ -572,6 +643,7 @@ function execute(d, action, i, origin) {
         result = operate(s, 'propose', previous(root, s, input, action));
         break;
       case 'adopt': {
+        if (editable(s, input.library, input.key)) throw Error('Choose the canonical section instead.');
         const row = sourceProposal(root, s, input);
         result = { work: row.work, ...operate(s, 'propose', row) };
         const item = s.questions
@@ -600,6 +672,8 @@ function execute(d, action, i, origin) {
       default:
         if (action === 'resolve') {
           const q = s.questions.find((q) => q.id === input.question && q.work === input.work);
+          if (input.choice === 'always' && q && boundRule(s, q.rule))
+            throw Error('Use revise to update a canonical rule.');
           const selection = q?.proposals.find((p) => p.id === input.proposal);
           if (input.choice !== 'keep' && selection?.noteBinding) {
             if (input.works && input.works.some((w) => w !== selection.noteBinding.work))
@@ -628,10 +702,24 @@ function execute(d, action, i, origin) {
             target: input.target,
           };
         }
-        if (action === 'retire') review = s.rules.find((r) => r.id === input.rule);
+        if (action === 'retire') {
+          if (boundRule(s, input.rule) && input.restore !== undefined)
+            throw Error('Use revise to restore a canonical instruction.');
+          review =
+            (s.projection ?? s).rules.find((r) => r.id === input.rule) ?? s.rules.find((r) => r.id === input.rule);
+        }
         if (review) review = structuredClone(review);
         if (action === 'delegate') {
           const dest = connection(s, input.to);
+          if (input.session !== undefined || input.cwd !== undefined) {
+            if (dest?.delivery !== 'hook' || !dest.works.includes(input.work))
+              throw Error('Choose a hook and its registered work.');
+            const receipt = checkSession(d, dest, input.work, input.cwd, input.session, {
+              ...workContext(s, input.work),
+              lang: s.lang,
+            });
+            if (!receipt.ok) throw Error('Check the target session before delegation. ' + receipt.reason);
+          }
           if (!dest || !['installed', 'manual'].includes(linkStatus({ ...d, input: dest, work: input.work })))
             throw Error('Check the delegated connection.');
         }
@@ -661,9 +749,16 @@ function execute(d, action, i, origin) {
   }
   rt?.apply();
   s.sequence++;
+  if (action !== 'capture') projectDocuments(root, s, writes);
   const warnings = action === 'capture' ? [] : buildPages(s, root, writes, newIds);
-  persist(d, root, s, writes, plan?.apply, expected);
+  persist(d, root, s, writes, plan?.apply, expected, action === 'capture');
   return { ...result, ...(warnings.length ? { warnings } : {}), version: release };
+}
+
+export function readerLookup(home, action, auth) {
+  if (!auth.by || !auth.generation || !['context', 'sources'].includes(action))
+    throw Error('Invalid reader request.');
+  return execute(disk(home), action, auth);
 }
 
 export function command(home, action, input) {
@@ -683,26 +778,61 @@ function invoke(home, action, input, origin) {
   if (action === 'capture') return withCaptureLock(d, () => execute(d, action, input, origin));
   if (action === 'upgrade')
     return input.confirm ? locked(d, () => prepareUpgrade(d, input)) : prepareUpgrade(d, input);
+  const finish = (value) => {
+    if (
+      !value.preview &&
+      ['context', 'sources', 'ack', 'delegate', 'verify'].includes(action) &&
+      (action !== 'sources' || value.pages?.length)
+    )
+      recordUsage(d, action, input.work);
+    return value;
+  };
   if (
-    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage', 'weekly', 'probe'].includes(
-      action,
-    ) ||
+    [
+      'context',
+      'health',
+      'questions',
+      'status',
+      'sources',
+      'audit',
+      'coverage',
+      'weekly',
+      'probe',
+      'session',
+      'lint',
+      'usage',
+      'eval',
+      'documents',
+    ].includes(action) ||
     (controlled.includes(action) && !input.confirm)
   )
-    return execute(d, action, input, origin);
-  return locked(d, () => execute(d, action, input, origin));
+    return finish(execute(d, action, input, origin));
+  return finish(locked(d, () => execute(d, action, input, origin)));
 }
 
 export function hook(home, id, generation, event) {
-  const d = disk(home),
+  const d = disk(home);
+  let data;
+  try {
     data = current(d);
+  } catch {
+    return offlineWarning(d, id, generation, event);
+  }
   if (!data) return {};
   const c = connection(data.state, id);
   if (!c || c.generation !== generation || c.delivery !== 'hook') return {};
-  const work = hookWork({ ...d, input: c, event });
-  if (!work) return {};
-  const ctx = execute(d, 'context', { by: id, generation, work }, { cwd: event.cwd });
-  const { text: additionalContext, diagnostics } = renderBrief(ctx, data.state.lang);
+  const route = hookSelection({ ...d, input: c, event });
+  if (!route) return {};
+  if (route.reason) return failureBrief(event, route.reason, data.state.lang);
+  const work = route.work;
+  let ctx, additionalContext, diagnostics;
+  try {
+    ctx = execute(d, 'context', { by: id, generation, work }, { cwd: event.cwd });
+    ({ text: additionalContext, diagnostics } = renderBrief(ctx, data.state.lang, readHint(c, ctx)));
+  } catch {
+    return failureBrief(event, 'context-unavailable', data.state.lang);
+  }
+  recordUsage(d, 'hook', work);
   const receipt = {
     work,
     revision: ctx.revision,
@@ -727,9 +857,6 @@ export function hook(home, id, generation, event) {
   }
   return { hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } };
 }
-function outputPath(d, c, work) {
-  return join(d.device, 'hook-' + digest([c.id, c.generation, work]) + '.json');
-}
 function latestOutput(d, c, work, cwd) {
   try {
     const record = JSON.parse(read(outputPath(d, c, work), 4096));
@@ -742,13 +869,13 @@ function workContext(s, work) {
   const ctx = operate(s, 'context', { work });
   return {
     ...ctx,
-    references: s.grants
+    references: (s.projection ?? s).grants
       .filter((g) => g.work === work)
       .map((g) => ({
         library: g.library,
         key: g.key,
         hash: g.deliveryHash ?? g.hash,
-        passages: g.ranges?.length ?? 1,
+        passages: g.currentPassages?.length ?? g.ranges?.length ?? 1,
       })),
   };
 }

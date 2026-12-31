@@ -50,7 +50,9 @@ function summary(state, { report, ref }) {
     priorHolds: f.priorHolds ?? [],
     carried: currentCarry(state, ref, f),
     releaseHolds: f.releaseHolds ?? null,
-    grants: state.grants.filter((g) => g.library === ref.id && g.key === f.key).map((g) => g.work),
+    grants: (state.projection ?? state).grants
+      .filter((g) => g.library === ref.id && g.key === f.key)
+      .map((g) => g.work),
   }));
   const byKey = new Map(ref.files.map((f) => [f.key, f]));
   const issues = report.issues.map((issue) => {

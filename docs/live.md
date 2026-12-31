@@ -1,6 +1,6 @@
 # Edit once and read the current value
 
-Tactpin 0.8.0 reads selected blocks from a work note when a task starts. A saved change is visible on the next hook, `context`, `sources` or delegation. For an open conversation, fetch context again. No daemon, Git repository or network connection is required.
+Tactpin 0.9.0 reads selected blocks from a work note when a task starts. A saved change is visible on the next hook, `context`, `sources` or delegation. For an open conversation, fetch context again. No daemon, Git repository or network connection is required.
 
 ## Choose what may change
 

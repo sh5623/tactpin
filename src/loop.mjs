@@ -80,22 +80,24 @@ function propose(s, input, at) {
 }
 
 function active(s, work, at) {
-  return s.rules.filter(r => applicable(r, work) && live(r, at));
+  return (s.projection ?? s).rules.filter(r => applicable(r, work) && live(r, at));
 }
 
 function context(s, work, at) {
   const rows = active(s, work, at);
   const rules = rows.map(({ id, topic, text, revision, kind, expiry }) => ({ id, topic, text, revision, kind, expiry }));
-  const references = (s.grants ?? []).filter(g => g.work === work).map(g => [g.library, g.key, g.deliveryHash ?? g.hash]);
-  const guide = guideFor(s,work,rules);
+  const references = ((s.projection ?? s).grants ?? []).filter(g => g.work === work).map(g => [g.library, g.key, g.deliveryHash ?? g.hash]);
+  const guide = guideFor(s.projection ?? s,work,rules);
+  const stopped = !!s.projection?.blocked.has(work);
   const readings = (s.readings ?? []).filter(row=>row.work===work);
   const fingerprints = readings.map(row=>[row.id,row.hash,row.unavailable ?? false]);
   const revision = digest([work, rules, rows.map(r => r.checks), references,
-    ...(guide ? [guide] : []), ...(readings.length ? [fingerprints] : [])]);
+    ...(stopped ? ['document-review'] : []), ...(guide ? [guide] : []), ...(readings.length ? [fingerprints] : [])]);
   const lines = rules.map(r => '- ' + r.topic + ' · r' + r.revision + (r.expiry ? ' · expires ' + r.expiry : '') + '\n' + r.text);
   const values = readings.map(({checks,...row})=>row);
-  const blocked = !!guide?.blocked || values.some(r=>r.kind === 'choice' && r.unavailable);
-  const body = [lines.join('\n\n'), formatReadings(values)].filter(Boolean).join('\n\n');
+  const blocked = stopped || !!guide?.blocked || values.some(r=>r.kind === 'choice' && r.unavailable);
+  const halt = stopped && (s.lang==='ko' ? '중지. 수정되거나 폐기된 지침을 소유자가 확인하기 전에는 진행하지 마세요.' : 'Stop. A changed or retired instruction requires owner review.');
+  const body = [halt, lines.join('\n\n'), formatReadings(values)].filter(Boolean).join('\n\n');
   return { work, revision, rules, text: composeBriefText(guide,body),
     ...(guide && {guide}), ...(values.length ? {live:values} : {}), ...(blocked && {blocked}) };
 }
@@ -403,7 +405,7 @@ function health(s, { work }, at) {
   const fresh = completed.filter(t => t.revision === revision);
   const recent = completed.filter(t => Date.parse(at) - Date.parse(t.checkedAt) <= 7 * 86400000);
   const questions = open(s, work);
-  const rules = s.rules.filter(r => applicable(r, work) && r.active).map(r => {
+  const rules = (s.projection ?? s).rules.filter(r => applicable(r, work) && r.active).map(r => {
     const covered = fresh.filter(t => t.snapshot.some(item => item.rule === r.id && item.revision === r.revision));
     const tests = covered.flatMap(t => t.results.filter(row => row.rule === r.id));
     return { id: r.id, topic: r.topic, revision: r.revision, expired: !live(r, at),

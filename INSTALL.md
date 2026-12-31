@@ -1,10 +1,10 @@
-# Install Tactpin 0.8.0
+# Install Tactpin 0.9.0
 
-Use a reviewed **complete local package**, Node.js 20+ on macOS or Linux, and a private directory on one local device. Preserve the user's current directory. When given only a link, ask what they want to do. Verify that `--version` reports `0.8.0` before making changes. Keep the supplied local version throughout setup. [0.5 recovery and uninstall](INSTALL-0.5.md) use the old entry point. [한국어 이전 안내](docs/personal.ko.md)
+Use a reviewed **complete local package**, Node.js 20+ on macOS or Linux, and a private directory on one local device. Preserve the user's current directory. When given only a link, ask what they want to do. Verify that `--version` reports `0.9.0` before making changes. Keep the supplied local version throughout setup. [0.5 recovery and uninstall](INSTALL-0.5.md) use the old entry point. [한국어 이전 안내](docs/personal.ko.md)
 
 ## Pick one entry point
 
-Download [Tactpin v0.8.0](https://github.com/sh5623/tactpin/releases/tag/v0.8.0) or check out the `v0.8.0` tag of [sh5623/tactpin](https://github.com/sh5623/tactpin). For a ZIP, verify its SHA-256 digest against the [release checksums](https://github.com/sh5623/tactpin/releases/download/v0.8.0/SHA256SUMS.txt) before extracting it. Keep the whole package together.
+Download [Tactpin v0.9.0](https://github.com/sh5623/tactpin/releases/tag/v0.9.0) or check out the `v0.9.0` tag of [sh5623/tactpin](https://github.com/sh5623/tactpin). For a ZIP, verify its SHA-256 digest against the [release checksums](https://github.com/sh5623/tactpin/releases/download/v0.9.0/SHA256SUMS.txt) before extracting it. Keep the whole package together.
 
 - Local package. From the unpacked source or skill directory, set `engine="$PWD/src/tactpin.mjs"`. From another working directory, use the equivalent absolute path. For a local marketplace ZIP the engine is under `plugins/tactpin/src/tactpin.mjs`. The root skill or [plugin skill](skills/tactpin/SKILL.md) guides the conversation.
 - Local plugin. Give the host the unpacked **marketplace** directory. In Codex CLI use `codex plugin marketplace add /absolute/path/to/marketplace` and `codex plugin add tactpin@tactpin-local`. In Claude Code use `/plugin marketplace add /absolute/path/to/marketplace` then `/plugin install tactpin@tactpin-local`. The package includes both manifests. Start a fresh conversation, invoke Tactpin, and name one job.
@@ -14,7 +14,7 @@ Loading the plugin exposes onboarding. It does not grant access to other profile
 
 ## First job
 
-Check for an existing device registration first. [Upgrade an existing 0.6 or 0.7 workspace](#upgrade-from-06-or-07) separately. For a new workspace, ask what work to start with. Use the owner's language, a readable title and a stable ASCII ID. The owner can choose an unused absolute folder with `root`. The parent must exist outside Git. With no bot, the current host gets a manual connection. Request a host skill or hook explicitly if needed.
+Check for an existing device registration first. [Upgrade an existing 0.6, 0.7 or 0.8 workspace](#upgrade-from-06-07-or-08) separately. For a new workspace, ask what work to start with. Use the owner's language, a readable title and a stable ASCII ID. The owner can choose an unused absolute folder with `root`. The parent must exist outside Git. With no bot, the current host gets a manual connection. Request a host skill or hook explicitly if needed.
 
 ```sh
 node "$engine" --version
@@ -23,19 +23,21 @@ printf '%s\n' '{"work":"weekly","title":"Weekly report","id":"writer","host":"cl
 
 Before confirming a preview, show the owner the full effect, including files, connection, destination, roles and any content to publish. On approval, repeat the same JSON in the same field order with the returned `confirm` field added. A stale token means review again. Do not auto-confirm, store tokens in a script, or treat a bot's reply as permission. Local confirmation protects the plan from drift. Any program running as the owner could invoke the owner CLI, so it is not an access boundary between untrusted processes.
 
-The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.8.0/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
+The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.9.0/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
 
 Tactpin creates `Start.md`, `Work/` and `Inbox/`. `Sources/`, `Records/` and `Shared/` appear as you import documents, review decisions or share rules. Managed folders use English names in both language modes. Use an English `group` when you want an exact group folder name. Common Korean group names map to English equivalents. Other custom names can produce a stable `Group-…` folder. Titles and source paths keep their original spelling.
 
-## Upgrade from 0.6 or 0.7
+<a id="upgrade-from-06-or-07"></a>
 
-Use `upgrade` on the **new package** with an intact 0.6 or 0.7 folder in `from` and an unused, separate directory in `root`. The destination parent must exist. Include the hidden ledger in your backup. For a rehearsal use an isolated home with no registration and a private copy of the whole old folder.
+## Upgrade from 0.6, 0.7 or 0.8
+
+Use `upgrade` on the **new package** with an intact 0.6, 0.7 or 0.8 folder in `from` and an unused, separate directory in `root`. The destination parent must exist. Include the hidden ledger in your backup. For a rehearsal use an isolated home with no registration and a private copy of the whole old folder.
 
 ```json
 {"from":"/absolute/previous-folder","root":"/absolute/new-folder"}
 ```
 
-Review the file list, approved passages, active rules and registration change. After owner confirmation, Tactpin copies registered work notes and every archived library edition, builds English folders and regenerates the views. From 0.7 it also copies visible Markdown memos in `Inbox/`, including handwritten ones. Generated pages such as `Inbox/README.md` are rebuilt. The original folder stays intact. Other personal files and edits to generated views remain in that folder. Check custom links and move any extra notes deliberately.
+Review the file list, approved passages, active rules and registration change. After owner confirmation, Tactpin copies registered work notes and every archived library edition, builds English folders and regenerates the views. From 0.7 and 0.8 it also copies visible Markdown memos in `Inbox/`, including handwritten ones. For 0.8 check the migrated `live` blocks and `guide` entries against the originals before reconnecting. Generated pages such as `Inbox/README.md` are rebuilt. The original folder stays intact. Other personal files and edits to generated views remain in that folder. Check custom links and move any extra notes deliberately.
 
 On the original device this operation replaces its active registration. It requires a matching source, only local manual connections and no trusted observation feeds. Review the private registration backup path in the preview. For other setups keep the old host running and use an isolated home for the copy, or disconnect with the previous CLI after approval. The new copy starts without host connections, queue routes or observation permissions. Reconnect the chosen hosts explicitly. Use `restore` for a full-folder recovery preserving its layout. Use [0.5 recovery](INSTALL-0.5.md) and the `legacy` workflow below for an earlier device.
 
@@ -93,6 +95,12 @@ Create both work IDs first. Register one profile hook with `connect`, then repea
 - After a settings sync, restart or account switch, use the owner command `probe` with `{"id":"development","cwd":"/absolute/shop"}`. Inspect `routes` and `checkout` for the specific directory, then `works` for revision, brief size, omissions and last output. A recorded emission only confirms the hook produced text. Compare the revision actually received in a fresh session and acknowledge it separately.
 - To change the project map, preview disconnection and reenrollment. Retest all registered projects on that profile. To roll back, remove the new registration and verify the relevant settings before restoring the prior provider. A copied launcher can remain dormant after disconnection.
 
+### Open a passage without MCP
+
+When a Claude or Codex startup hook runs for a recognized checkout but cannot deliver guidance, the session can receive a stop message. A disabled or missing hook cannot issue a warning. If you expected a brief and received none, pause and ask the owner to run `probe` for that checkout.
+
+In the same profile and checkout, run the exact local `reader.mjs` command printed in a valid brief. Run it alone for the current context. Append one approved address such as `first/0001` or `@live/schedule` to open a passage. The command checks the profile, project, connection and revision again. If it rejects a stale selection, request a fresh brief. No MCP server or owner receipt is needed for this reader.
+
 ## Edit selected knowledge
 
 For values that change often, preview the owner action `live`. It can append a marked block to the work note or bind a reviewed range. The following example adds a block to the first work.
@@ -117,7 +125,7 @@ Preview the owner action `guide` **after** registering the block above. Each gui
 }
 ```
 
-Keep blocking prerequisites in `required` or name active rules by ID in `requiredRules`. Link tasks to live blocks or published excerpts by title. A startup brief is limited to 3,000 UTF-8 bytes. Check omission counts and retrieve the full context before acting on a shortened brief. Stop when a required condition is unavailable. See [navigation, retrieval and size checks](docs/brief.md). Verify the answer even when the agent read the right document.
+Keep blocking prerequisites in `required` or name active rules by ID in `requiredRules`. Link tasks to live blocks or published excerpts by title. Hook briefs with the local reader aim for 2,600 UTF-8 bytes, leaving space up to the 3,000-byte limit for required conditions. Inspect `target`, `remaining` and omission counts in `probe`. Retrieve the full context before acting on a shortened brief. Stop when a required condition is unavailable. See [navigation, retrieval and size checks](docs/brief.md). Verify the answer even when the agent read the right document.
 
 ## Share a correction
 
@@ -148,7 +156,15 @@ Use `capture` for a private observation. The owner or a connection with `propose
 
 Use a new `requestId` for each observation. Keep the payload in the sender's private outbox until it receives a receipt. A busy writer retries lock acquisition for up to two seconds. If the CLI or MCP returns `TACTPIN_BUSY` and `retryable:true`, honor `retryAfterMs` and resubmit the same work, connection generation, request ID and content. The same keyed request returns the original receipt with `duplicate:true`. Investigate `CAPTURE_ID_CONFLICT` before any retry. Without an ID, a second request can create another memo. See [concurrent capture](docs/inbox.md#concurrent-workers-and-retries).
 
+After a forced exit, repeat the same keyed request. Tactpin can reclaim a recognized dead writer’s lock and finish an interrupted commit. Keep both the workspace and private device files intact if a conflicting edit blocks recovery. See [interrupted writes and recovery](docs/recovery.md).
+
 Run owner-only `weekly` with `{}` or `{"work":"weekly"}` to see memo IDs, possible conflicts, links, review dates, missing checks and outcomes. Preview `triage` with `work`, `memo` and `choice` of `held`, `reviewed`, `archive` or `propose`. For the last choice supply a proposed `text` and a `topic` if the native memo has none. A separate `resolve` controls adoption. Imported inbox items retain their source restrictions. See [weekly review](docs/inbox.md) for the full flow. No scheduler is installed.
+
+### Inspect the folder and repeat judgment checks
+
+As the owner, run `lint` to find broken links, unreadable documents, repeated decisions or unreviewed material. Use `usage` for local daily counts of hook output, context and source lookups, receipts, delegation and verification. Both accept `{}` or a work ID such as `{"work":"weekly"}`.
+
+Preview and confirm `cases` with private questions and checks for a work. Run `eval` and give a fresh worker only the questions. Submit the resulting answers and the evaluation revision to `score`. Review before confirming. The private ledger retains the suite and scores without answer text. Use `eval` with `history:true` to compare runs. For real assignments continue to use `delegate` and `verify`. See [worked examples and limitations](docs/operations.md).
 
 ## Questions and observations
 
@@ -178,7 +194,7 @@ The connection provides `tactpin_context`, `tactpin_ack`, `tactpin_sources`, `ta
 2. To share a reference preview `publish` with work, library, key, optional target work and first/last lines. See [passage controls](#share-separate-passages) before replacing or revoking an existing selection. To create a proposed rule instead, use `adopt` with work, library, key, first, last and topic. Resolve it in the work returned by adopt.
 3. For 0.5 private history, preview `legacy` with work, library, previous project ID in `project` and prior private directory in `from`. Inspect `history`. Use `reuse` with library, work, item ID and original workflow for one previously applied item. Prior checks are historical and never counted as current outcomes. Use a separate ID for source files.
 4. Use `refresh` to rebuild views after moving work notes. Preserve work_id. If a generated view was edited, back it up and move it aside before refreshing. Include the whole folder including hidden .tactpin/state.json in a private backup. Copy it to a new device and preview `restore` with the absolute root. Review active rules and references before confirming. Reconnect and reauthorize each device. Do not merge live folders or omit the hidden ledger.
-5. Preview `disconnect` with the connection ID in `id`. Revoke any external schedule in its host. Modified skills are preserved for review. Do not delete a prior engine until its links have been disconnected. An interrupted write that leaves inconsistent ledgers blocks delivery. Inspect the backup and restore in a clean environment. Remove a stale device lock only after checking no process is writing.
+5. Preview `disconnect` with the connection ID in `id`. Revoke any external schedule in its host. Modified skills are preserved for review. Do not delete a prior engine until its links have been disconnected. If an interrupted write cannot be recovered, preserve both copies and follow [recovery](docs/recovery.md) before retrying. Do not delete locks or commit records manually.
 
 Keep older versions independent until a full work cycle has been compared and the owner has authorized switchover. Full-folder backup and fresh enrollment remain necessary for recovery.
 
@@ -208,7 +224,22 @@ Both passages remain visible to `orders`. Lines 4–5 stay private. Repeating an
 
 Read back `sources` as each intended connection using its `by`, `generation`, receiving `work`, `library` and `key`. Check the returned text and, for several selections, the `passages` array. Verify excluded lines stay absent. A count of successful calls alone cannot prove coverage.
 
+## Maintain imported documents in Tactpin
+
+Use this path when Tactpin will become the place where you edit the knowledge. Finish `coverage` and `organize`, publish the desired excerpts and resolve any `adopt` proposals. Close unused one-time exceptions. Preview the following owner action on the library’s original work.
+
+```sh
+printf '%s\n' '{"work":"desk","library":"prior","rulePolicy":"review"}' | node "$engine" make-editable
+```
+
+- Confirm the paths and recipients before converting the library. Tactpin keeps the originals under `Sources/` for recovery. Open the working pages listed by `documents` with `{"library":"prior"}`. Only reviewed references, decisions and procedures are eligible. Use the returned section IDs. Keep their Markdown markers intact.
+- A selected reference updates for its recipients on the next read. The default policy `review` pauses changed rules until the owner previews and confirms `revise` for the section. With `"rulePolicy":"trusted"` a valid rule edit takes effect on the next read for every recipient. Choose that policy only when you trust everyone who can write to the files. A retired or unreadable instruction still needs review.
+- Use `extend` to add a related work to a reviewed page without repeating the full placement. This grants no access. Preview `share` for one existing section and recipient as a reference or active rule. Verify the allowed text as each connection. Check that an unrelated connection cannot retrieve it.
+- After conversion, edit the working pages and use the section commands. Keep the original backup. Verify a complete work cycle from a detached copy without the old import folder. See [editing, sharing and undo](docs/documents.md).
+
 ## Refresh imported evidence
+
+Use this workflow only while the external folder still supplies the library. Once converted with `make-editable`, use [the working documents](#maintain-imported-documents-in-tactpin).
 
 Use `audit` with `from` to compare the source and archive. To preview an `update` use the original library ID and work, with the full current source directory.
 

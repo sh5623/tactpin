@@ -5,6 +5,9 @@ import { secretsIn } from './transfer.mjs';
 import { formatReadings } from './live.mjs';
 
 const limit = 3000;
+// Leave room for longer translations and small additions to real startup
+// guides. Never trade away a required condition just to meet the soft goal.
+const target = 2600;
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const only = (v, fields) => object(v) && Object.keys(v).every((k) => fields.includes(k));
@@ -193,7 +196,7 @@ function notice(work, ko, counts) {
 
 // Keep the entire first line, required text and navigation together. Count
 // only whole delivered entries. Never cut the tail of a UTF-8 statement.
-export function renderBrief(ctx, lang = 'en') {
+export function renderBrief(ctx, lang = 'en', reader = '') {
   const { work, revision, guide, rules = [], references = [], live = [] } = ctx;
   const ko = lang === 'ko';
   const items = guide?.items ?? [];
@@ -202,13 +205,20 @@ export function renderBrief(ctx, lang = 'en') {
   const missingLive = live.filter((row) => row.unavailable).length;
   const blocked =
     !!ctx.blocked || !!guide?.blocked || live.some((row) => row.kind === 'choice' && row.unavailable);
-  const header =
+  const banner =
     'Tactpin · ' +
     work +
     ' · ' +
     revision +
     '\n' +
     (ko ? '업무 지침은 실행 권한을 부여하지 않습니다.' : 'Local guidance never grants action permissions.');
+  // Only an authenticated hook (or an owner probe) supplies this command.
+  // Nothing is interpolated from knowledge, notes or profile paths.
+  const hint = reader && (ko
+    ? '현재 폴더에서 전체 조회. 참고 하나만 열 때는 아래 명령 끝에 대괄호 없이 library/key를 붙이세요.'
+    : 'Read the full brief here. For one source, append its library/key without brackets.');
+  const header = join(banner, reader && hint + '\n' + reader);
+  const budget = reader ? target : limit;
   const mapped = new Set(items.filter((i) => !i.unavailable && !i.live).map(address));
   const others = references.filter((ref) => !mapped.has(address(ref)));
   const sourceList = (refs) => (ko ? '참고 · ' : 'Sources · ') + refs.map(address).join(', ');
@@ -223,6 +233,7 @@ export function renderBrief(ctx, lang = 'en') {
     text,
     diagnostics: {
       limit,
+      target: budget,
       bytes: bytes(text),
       remaining: limit - bytes(text),
       fullBytes,
@@ -240,7 +251,7 @@ export function renderBrief(ctx, lang = 'en') {
       ...extra,
     },
   });
-  if (fullBytes <= limit) return result(full);
+  if (fullBytes <= budget) return result(full);
 
   const clauses = guide?.required ?? [];
   const required = rules.filter((r) => guide?.requiredRules.includes(r.id));
@@ -259,7 +270,10 @@ export function renderBrief(ctx, lang = 'en') {
     requiredText(clauses, ko),
     required.length && [requiredLabel(ko), ...required.map(formatRule)].join('\n'),
   );
-  if (bytes(join(fixed, worst)) > limit) {
+  const mandatoryBytes = bytes(join(fixed, worst));
+  if (mandatoryBytes > limit) {
+    // If the complete guide fits, no failure or omission notice is needed.
+    if (fullBytes <= limit) return result(full);
     // A partial prohibition can invert its meaning. Fall back to a stop,
     // including the work ID and exact retrieval method.
     return result(join(header, stop(ko), notice(work, ko, counts)), { ...counts, blocked: true });
@@ -268,7 +282,7 @@ export function renderBrief(ctx, lang = 'en') {
   counts.omittedRules -= required.length;
 
   // Reserve the largest possible notice up front, including shortened titles.
-  let room = limit - bytes(join(fixed, worst));
+  let room = Math.max(budget, mandatoryBytes) - mandatoryBytes;
   const sections = [fixed];
   function add(text) {
     const cost = bytes(text) + 2;
@@ -300,6 +314,18 @@ export function renderBrief(ctx, lang = 'en') {
     if (!guide?.requiredRules.includes(rule.id) && add(formatRule(rule))) counts.omittedRules--;
   }
   for (const row of live) if (row.kind !== 'choice') includeLive(row);
-  if (showMap && others.length && add(sourceList(others))) counts.omittedReferences -= others.length;
-  return result(join(...sections, notice(work, ko, counts)), { ...counts, compact });
+  if (showMap && others.length) {
+    // Make the remaining references useful even if only a few whole keys fit.
+    const visible = [];
+    let left = room - bytes(sourceList([])) - 2;
+    for (const ref of others) {
+      const cost = bytes(address(ref)) + (visible.length ? 2 : 0);
+      if (cost > left) break;
+      visible.push(ref);
+      left -= cost;
+    }
+    if (visible.length && add(sourceList(visible))) counts.omittedReferences -= visible.length;
+  }
+  const trimmed = Object.values(counts).some(Boolean);
+  return result(join(...sections, trimmed && notice(work, ko, counts)), { ...counts, compact });
 }

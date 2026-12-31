@@ -251,7 +251,9 @@ test('installed runtime delivers one project-specific revision, respects later c
   assert.equal(call(f.home), undefined);
   config.enabledPlugins['team-brain@store'] = true;
   write(result.link.settings, config);
-  assert.equal(call(f.two), undefined);
+  const warning = call(f.two);
+  assert.match(warning, /Stop.*hook-conflict/);
+  assert.doesNotMatch(warning, /Show paid orders|Start with today|team-brain/);
   apply('disconnect', { id: input.id });
   assert.deepEqual(JSON.parse(read(result.link.settings)), { ...settings, enabledPlugins: config.enabledPlugins });
   assert(!existsSync(result.link.file));

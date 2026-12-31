@@ -60,7 +60,7 @@ try {
       start:
         'Send {"work":"weekly","title":"Weekly report","host":"claude"} and review the preview. Repeat with its confirm field after approval.',
       commands:
-        'try start restore upgrade work connect disconnect status probe refresh context ack live guide correct propose note questions route sync claim delivered release resolve retire delegate verify feedback health capture weekly triage import update audit coverage organize assign publish sources adopt trust observe legacy history reuse',
+        'try start restore upgrade work connect disconnect status probe session refresh documents make-editable promote mark revise share extend lint usage cases eval score context ack live guide correct propose note questions route sync claim delivered release resolve retire delegate verify feedback health capture weekly triage import update audit coverage organize assign publish sources adopt trust observe legacy history reuse',
       server: 'node tactpin.mjs mcp ID GENERATION',
     });
   } else if (action === 'mcp' || action === 'hook') {
@@ -69,7 +69,9 @@ try {
     else await serve((method, args) => mcpCall(home, id, generation, method, args), release);
   } else {
     if (id !== undefined) throw Error('Supply arguments as a JSON object on stdin.');
-    print(command(home, action, input()));
+    const result=command(home, action, input());
+    print(result);
+    if(action==='session'&&!result.ok)process.exitCode=1;
   }
 } catch (e) {
   if (action === 'hook') print({});
