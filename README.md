@@ -4,31 +4,44 @@
 
 “Put failed orders first, even when there are fewer.” Tell Claude Code once. When Codex CLI takes the next weekly report, Tactpin supplies the rule you approved and checks the order of its answer.
 
-[한국어](README.ko.md) · **[Install the local v0.8.0 package](INSTALL.md)** · [How it works](docs/architecture.md) · [MIT](LICENSE)
+[한국어](README.ko.md) · [See Tactpin](https://seungho-apps.vercel.app/tactpin) · **[Download v0.8.0](https://github.com/sh5623/tactpin/releases/tag/v0.8.0)** · [Install](INSTALL.md) · [How it works](docs/architecture.md) · [MIT](LICENSE)
 
 [![The first report leads with seven slow searches. After one correction, a different agent puts the two failed orders first.](brand/handoff-en.svg)](#try-it-without-installing)
 
 ## Give your agent one request
 
-Unpack one complete v0.8.0 package. Give your agent the folder and this request.
+Paste this into an agent that can work with local files. Start with one job, then choose what the next tool can read.
 
 ```text
-Use this local Tactpin v0.8.0 package and follow INSTALL.md.
-Check for an existing installation first. Start with weekly reports and connect only this agent.
-Show me the files and instructions before applying changes. Leave existing notes alone.
+Get Tactpin v0.8.0 from https://github.com/sh5623/tactpin and follow INSTALL.md.
+If I already have a workspace, show me the upgrade plan before changing anything.
+Otherwise, start with weekly reports and connect only this agent.
+Show me the files and guidance before applying changes. Leave existing notes alone.
 ```
 
-| Starting point | What to use |
+| Starting point | What to do |
 |---|---|
-| [Source or skill](SKILL.md) | Keep the whole package together, including the local engine in `src/`. |
-| [Plugin marketplace](INSTALL.md#pick-one-entry-point) | Register the extracted marketplace directory in Claude Code or Codex CLI. |
-| [Existing 0.6 or 0.7 workspace](INSTALL.md#upgrade-from-06-or-07) | Preview a copy into a separate, unused directory. Check the copy and reconnect tools explicitly. |
+| [Agent skill ZIP](https://github.com/sh5623/tactpin/releases/download/v0.8.0/tactpin-skill-v0.8.0.zip) | Keep the whole `tactpin/` folder, including the local engine in `src/`. |
+| [Plugin marketplace ZIP](https://github.com/sh5623/tactpin/releases/download/v0.8.0/tactpin-plugin-0.8.0.zip) | [Register the extracted marketplace](INSTALL.md#pick-one-entry-point) in Claude Code or Codex CLI. |
+| [Existing 0.6 or 0.7 workspace](INSTALL.md#upgrade-from-06-or-07) | Back up the folder and preview a separate copy. Confirming on the original device switches its active registration. |
+
+[Source ZIP](https://github.com/sh5623/tactpin/releases/download/v0.8.0/tactpin-v0.8.0.zip) · [SHA-256 checksums](https://github.com/sh5623/tactpin/releases/download/v0.8.0/SHA256SUMS.txt)
+
+## What’s new in v0.8.0
+
+The picnic moved from 10 AM to 2 PM. Edit the [live block](docs/live.md) in your meeting note and save. The next agent reads the new time on its next request. The rest of your note stays private. [Try changing the time in the demo](https://seungho-apps.vercel.app/tactpin#example).
+
+- **Give each job a [task guide](docs/brief.md).** Keep prerequisites visible and point to the right evidence. Long briefs show what was omitted and how to retrieve it.
+- **Keep projects independent.** A hook conflict in one checkout leaves unrelated projects running. Use the [shared launcher and route diagnostics](docs/routing8.md) when Orca synchronizes settings across profiles.
+- **Collect [notes from several agents](docs/inbox.md).** Tactpin retries busy writes. Reuse the same request ID after an interrupted response to avoid a duplicate.
 
 ## Try it without installing
 
-Use Node.js 20+ on macOS or Linux. Run these commands from the package root. For a marketplace package, use its `plugins/tactpin/` directory.
+Use Node.js 20+ on macOS or Linux. If you already unpacked a ZIP, run the last two commands from the package root.
 
 ```sh
+git clone --depth 1 --branch v0.8.0 https://github.com/sh5623/tactpin.git
+cd tactpin
 node src/tactpin.mjs --version
 node src/tactpin.mjs try
 ```
@@ -55,10 +68,6 @@ Two sample agents disagree. One question settles the order. The demo checks two 
 ```
 
 Open the folder in Obsidian, Orca or your editor. Keep the hidden `.tactpin` ledger in backups.
-
-- **Edit a meeting time once.** Mark a short passage as a [live reference](docs/live.md). On the next request, connected tools for this work read the saved value. Surrounding notes stay private.
-- **Give the next agent a map.** A [task guide](docs/brief.md) points to the right evidence and puts essential conditions in the startup brief. Check the registered checkout with [probe](docs/routing8.md#check-a-route).
-- **Save an observation.** Use [capture](docs/inbox.md) with a unique request ID. A retry can recover the existing memo. Decide later whether it should become a rule.
 
 - **Connect the tools you use.** Keep one agent, add a skill to an existing bot, or prepare a new local bot workspace. Even two bots on the same host have separate registrations.
 - **Check the handoff.** Pin instructions and checks to the task. Revisit affected drafts after a change. Two consecutive failures on the same check pause retries for review.

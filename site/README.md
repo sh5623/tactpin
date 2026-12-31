@@ -10,7 +10,7 @@ node tools/standalone-site.mjs /path/to/Tactpin-Orbit.html
 
 ## What the animation represents
 
-Seven labels introduce Claude, Codex, Gemini, Grok, Agent, MCP and Orca. Agent represents a local assistant. MCP is a protocol. Each host determines whether a local skill, plugin, command or stdio MCP connection is available. The meeting notes are a simulation. The page never launches an agent or installs a plugin.
+Seven labels introduce Claude, Codex, Gemini, Grok, Agent, MCP and Orca. Agent represents a local assistant. MCP is a protocol. Each host determines whether a local skill, plugin, command or stdio MCP connection is available. Change the picnic time to see how a saved live block travels to the next writer. The rule switch controls the order of the notes independently. The meeting notes are a simulation. The page never launches an agent or installs a plugin.
 
 The canvas draws the badges and the courier. The seven names remain high-contrast HTML text. Press pause or use the system reduced-motion preference to view settled states. The wordmark is the only content in the footer.
 
