@@ -4,6 +4,8 @@ Use a reviewed **complete local package**, Node.js 20+ on macOS or Linux, and a 
 
 ## Pick one entry point
 
+Download [Tactpin v0.7.0](https://github.com/sh5623/tactpin/releases/tag/v0.7.0) or check out the `v0.7.0` tag. For a ZIP, compare its SHA-256 digest with [the checksums](https://github.com/sh5623/tactpin/releases/download/v0.7.0/SHA256SUMS.txt) before extracting it. Keep the whole folder together.
+
 - Local package. From the unpacked source or skill directory, set `engine="$PWD/src/tactpin.mjs"`. From another working directory, use the equivalent absolute path. For a local marketplace ZIP the engine is under `plugins/tactpin/src/tactpin.mjs`. The root skill or [plugin skill](skills/tactpin/SKILL.md) guides the conversation.
 - Local plugin. Give the host the unpacked **marketplace** directory. In Codex CLI use `codex plugin marketplace add /absolute/path/to/marketplace` and `codex plugin add tactpin@tactpin-local`. In Claude Code use `/plugin marketplace add /absolute/path/to/marketplace` then `/plugin install tactpin@tactpin-local`. The package includes both manifests. Start a fresh conversation, invoke Tactpin, and name one job.
 - Disposable trial. Run `node "$engine" try` before installing. The sample uses a private temporary home, two named connections and synthetic outputs.

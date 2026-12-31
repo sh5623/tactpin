@@ -4,7 +4,7 @@
 
 “Put failed orders first, even when there are fewer.” Tell Claude Code once. When Codex CLI takes the next weekly report, Tactpin supplies the rule you approved and checks the order of its answer.
 
-[한국어](README.ko.md) · [See Tactpin](https://seungho-apps.vercel.app/tactpin) · **[Install v0.7.0](INSTALL.md)** · [How it works](docs/architecture.md) · [MIT](LICENSE)
+[한국어](README.ko.md) · [See Tactpin](https://seungho-apps.vercel.app/tactpin) · **[Download v0.7.0](https://github.com/sh5623/tactpin/releases/tag/v0.7.0)** · [Install](INSTALL.md) · [How it works](docs/architecture.md) · [MIT](LICENSE)
 
 [![The first report leads with seven slow searches. After one correction, a different agent puts the two failed orders first.](brand/handoff-en.svg)](#try-it-without-installing)
 
@@ -13,23 +13,26 @@
 Copy this into your agent. Start with one job, with or without a Git project or bot.
 
 ```text
-Set up Tactpin v0.7.0 from this local package following INSTALL.md.
+Set up Tactpin v0.7.0 from https://github.com/sh5623/tactpin following INSTALL.md.
 Start with weekly reports and connect only this agent.
 Show me the files and instructions before applying changes. Leave existing notes alone.
 ```
 
 | Start here | What you get |
 |---|---|
-| [Agent skill](SKILL.md) | Use the entire `tactpin/` folder from the skill ZIP, including the local engine. |
-| [Plugin marketplace](INSTALL.md#pick-one-entry-point) | Register the extracted marketplace directory in Claude Code or Codex CLI. |
+| [Agent skill ZIP](https://github.com/sh5623/tactpin/releases/download/v0.7.0/tactpin-skill-v0.7.0.zip) | Use the entire `tactpin/` folder from the skill ZIP, including the local engine. |
+| [Plugin marketplace ZIP](https://github.com/sh5623/tactpin/releases/download/v0.7.0/tactpin-plugin-0.7.0.zip) | Register the extracted marketplace directory in Claude Code or Codex CLI. |
 | [Migrate](INSTALL.md#upgrade-from-06) | Review an earlier 0.6 workspace in a new directory before switching. |
+
+[Source ZIP](https://github.com/sh5623/tactpin/releases/download/v0.7.0/tactpin-v0.7.0.zip) · [SHA-256 checksums](https://github.com/sh5623/tactpin/releases/download/v0.7.0/SHA256SUMS.txt)
 
 ## Try it without installing
 
 Use Node.js 20+ on macOS or Linux.
 
 ```sh
-# Run from the unpacked package root.
+git clone --depth 1 --branch v0.7.0 https://github.com/sh5623/tactpin.git
+cd tactpin
 node src/tactpin.mjs try
 ```
 
