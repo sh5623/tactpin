@@ -74,9 +74,25 @@ function hasConflict(hooks, events, own, markStale) {
   return conflict;
 }
 
-function pluginConflict(base, active, root, scan) {
+// The local 0.6 marketplace ships a skill without a context hook. Check the
+// installed manifest and conventional hook paths before allowing coexistence.
+function onlySkill(base, agent, release, key) {
+  if (!release || key !== 'tactpin@tactpin-local') return false;
+  const folder = join(base, 'plugins', 'cache', 'tactpin-local', 'tactpin', release);
+  const manifest = json(join(folder, '.' + agent + '-plugin', 'plugin.json'));
+  if (!manifest || manifest.name !== 'tactpin' || manifest.version !== release ||
+      Object.hasOwn(manifest, 'hooks') || read(join(folder, 'hooks','hooks.json')) !== null ||
+      !read(join(folder,'skills','tactpin','SKILL.md'))) return false;
+  if (agent === 'claude') {
+    const active = json(join(base, 'plugins', 'installed_plugins.json'))?.plugins?.[key];
+    return Array.isArray(active) && active.length > 0 && active.every(row => row.installPath === folder);
+  }
+  return true;
+}
+
+function pluginConflict(base, active, root, scan, skillRelease) {
   if (!active.length) return false;
-  let conflict = active.some(knownPlugin);
+  let conflict = active.some(key => knownPlugin(key) && !onlySkill(base, 'claude', skillRelease, key));
   const folder = join(base, 'plugins');
   const index = json(join(folder, 'installed_plugins.json'));
   if (!index) return conflict;
@@ -115,7 +131,7 @@ function pluginConflict(base, active, root, scan) {
 
 // Best effort for inline Codex hook tables. Ordinary model and profile
 // settings, comments, and commands attached to other events are unrelated.
-function inlineConflict(file, markStale) {
+function inlineConflict(file, markStale, skillRelease) {
   const text = read(file);
   if (!text) return false;
   let table = '', start = false, conflict = false;
@@ -127,7 +143,8 @@ function inlineConflict(file, markStale) {
       table = header[1].replace(/["']/g, '');
       start = /(?:^|\.)hooks\.SessionStart\b/i.test(table);
     }
-    if (table.startsWith('plugins.') && knownPlugin(table.slice(8)) && /^enabled\s*=\s*true\b/.test(content)) conflict = true;
+    if (table.startsWith('plugins.') && knownPlugin(table.slice(8)) && /^enabled\s*=\s*true\b/.test(content) &&
+        !onlySkill(dirname(file), 'codex', skillRelease, table.slice(8))) conflict = true;
     if (/^(?:hooks\.)?SessionStart\s*=/i.test(content) && (!table || table === 'hooks')) start = true;
     if (start || /^hooks\s*=.*SessionStart/i.test(content)) {
       if (tactpin.test(content)) { markStale(); conflict = true; }
@@ -137,7 +154,7 @@ function inlineConflict(file, markStale) {
   return conflict;
 }
 
-export function inspectRouting({ home, root, profile, agent, script, local = false, callerProfile }) {
+export function inspectRouting({ home, root, profile, agent, script, local = false, callerProfile, skillRelease }) {
   const conflicts = [];
   let staleTactpin = false;
   const markStale = () => { staleTactpin = true; };
@@ -173,7 +190,7 @@ export function inspectRouting({ home, root, profile, agent, script, local = fal
       const checkout = config('local settings', join(root, '.claude', 'settings.local.json'), local);
       const active = flags => Object.entries({ ...flags, ...project, ...checkout })
         .filter(([, on]) => on !== false).map(([key]) => key);
-      check('enabled plugins', () => pluginConflict(base, active(user), root, scan));
+      check('enabled plugins', () => pluginConflict(base, active(user), root, scan, skillRelease));
       if (local && callerProfile !== undefined && callerProfile !== profile) {
         if (!absolute(callerProfile) || basename(callerProfile) !== 'settings.json') invalid();
         const caller = config('caller hooks', callerProfile);
@@ -182,7 +199,7 @@ export function inspectRouting({ home, root, profile, agent, script, local = fal
     } else {
       const project = join(root, '.codex');
       config('project hooks', join(project, 'hooks.json'));
-      check('profile config.toml', () => inlineConflict(join(base, 'config.toml'), markStale));
+      check('profile config.toml', () => inlineConflict(join(base, 'config.toml'), markStale, skillRelease));
       check('project config.toml', () => inlineConflict(join(project, 'config.toml'), markStale));
     }
   });

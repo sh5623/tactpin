@@ -1,0 +1,11 @@
+{
+  "name": "tactpin",
+  "version": "0.6.0",
+  "description": "Create a local work folder and share reviewed guidance across agents and bots.",
+  "author": {
+    "name": "sh5623"
+  },
+  "license": "MIT",
+  "skills": "./skills/",
+  "onboardingSkill": "./skills/tactpin/SKILL.md"
+}

@@ -1,0 +1,354 @@
+// Imported files are evidence. No document, hook or script is executed during import.
+import { basename, dirname, relative, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { loadState } from './records.mjs';
+import { scanLibrary, transferPlan } from './transfer.mjs';
+import { labels, workBy, addWork } from './pages.mjs';
+import { digest, inside, read, sha } from './vault.mjs';
+import { overlaps, validId, checkPreference } from './projects.mjs';
+
+function library(state, id, work, shared = false) {
+  const ref = state.libraries.find(
+    (r) =>
+      r.id === id && (r.work === work || (shared && state.grants.some((g) => g.work === work && g.library === r.id))),
+  );
+  if (!ref) throw Error('Unknown library for this work.');
+  return ref;
+}
+function checked(root, f) {
+  const body = read(inside(root, f.page));
+  if (sha(body) !== f.hash) throw Error('A source changed. Review the original and import a new edition.');
+  return body;
+}
+export function previewImport(root, state, input, writes, newIds) {
+  const w = workBy(state, input.work),
+    id = input.library;
+  if (!validId(id) || state.libraries.some((r) => r.id === id)) throw Error('Choose an unused library ID.');
+  const from = input.from;
+  if (typeof from !== 'string' || resolve(from) !== from || realpathSync(from) !== from || overlaps(from, root))
+    throw Error('Choose a separate, absolute source directory.');
+  const scan = scanLibrary(from, input.format ?? 'auto'),
+    plan = transferPlan(scan);
+  const map = input.map ?? {};
+  if (typeof map !== 'object' || Array.isArray(map)) throw Error('Use a map of source areas to work definitions.');
+  const targets = [];
+  for (const [area, dest] of Object.entries(map)) {
+    if (!plan.areas.includes(area) || !validId(dest?.id)) throw Error('Unknown source area or destination ID.');
+    if (!state.works.some((row) => row.id === dest.id)) {
+      addWork(state, dest.id, dest.title, dest.group);
+      newIds.push(dest.id);
+    }
+    const { note, title } = workBy(state, dest.id);
+    targets.push({ area, work: dest.id, title, note });
+  }
+  const dir = join(labels(state).refs, id);
+  const names = new Set();
+  const files = scan.files.map((f, n) => {
+    const filename = basename(f.path);
+    const key = String(n + 1).padStart(4, '0');
+    // Keep relative paths in the private archive so its original links work offline.
+    // Host instruction filenames are inert here. Never activate them as nested skills.
+    const reserved = /^(?:agents(?:\.override)?|claude(?:\.local)?|skill|soul|memory|_index)\.md$/i.test(filename);
+    const local = reserved ? key + '-' + filename : filename;
+    const page = join(dir, dirname(f.path), local);
+    if (names.has(page.normalize().toLowerCase()) || Buffer.byteLength(local) > 255)
+      throw Error('Review duplicate or overlong Markdown names before importing.');
+    names.add(page.normalize().toLowerCase());
+    inside(root, page);
+    const hash = sha(f.text);
+    if (hash !== f.hash || Buffer.byteLength(f.text) !== f.bytes)
+      throw Error('Source encoding must be preserved byte for byte.');
+    writes.push({ key: page, old: null, body: f.text });
+    return {
+      key,
+      page,
+      path: f.path,
+      kind: f.kind,
+      area: f.area ?? null,
+      target: targets.find((row) => row.area === f.area)?.work ?? w.id,
+      review: f.review,
+      hash,
+      bytes: f.bytes,
+    };
+  });
+  if (!files.length) throw Error('No portable Markdown pages found.');
+  const index = join(dir, '_index.md');
+  const ref = {
+    work: w.id,
+    id,
+    index,
+    targets,
+    format: scan.format,
+    files,
+    skipped: scan.skipped,
+    links: plan.links,
+    linkIssues: plan.linkIssues,
+    seen: digest(files),
+    created: new Date().toISOString(),
+  };
+  const groups = [...new Set(files.map((f) => f.kind))];
+  const rows = groups.flatMap((kind) => [
+    '## ' + kind,
+    '',
+    ...files
+      .filter((f) => f.kind === kind)
+      .map(
+        (f) =>
+          '- [' +
+          f.path.replace(/[\[\]]/g, '') +
+          '](' +
+          relative(dir, f.page).split('/').map(encodeURIComponent).join('/') +
+          ')' +
+          (f.review ? ' · ⚑' : ''),
+      ),
+    '',
+  ]);
+  writes.push({
+    key: index,
+    body: [
+      '# ' + w.title + ' · ' + id,
+      '',
+      state.lang === 'ko'
+        ? '원문 보관본입니다. 적용할 항목만 확인하고 승인하세요.'
+        : 'Reference copies. Review individual items before use.',
+      '',
+      ...rows,
+    ].join('\n'),
+    old: null,
+  });
+  state.libraries.push(ref);
+  return { plan, library: id, work: w.id, targets, index, files: files.length, fingerprint: ref.seen, approved: 0 };
+}
+
+export function audit(root, state, input) {
+  const ref = library(state, input.library, input.work);
+  const issues = [],
+    seen = new Map();
+  let intact = 0,
+    bytes = 0,
+    cases = 0,
+    lessons = 0;
+  const links = ref.links.total;
+  const byPath = new Map(ref.files.map((f) => [f.path, f.key]));
+  for (const issue of ref.linkIssues)
+    issues.push({ key: byPath.get(issue.path), reason: issue.type, line: issue.line });
+  for (const f of ref.files) {
+    const warn = (reason, more = {}) => issues.push({ key: f.key, reason, ...more });
+    let body;
+    try {
+      body = checked(root, f);
+    } catch {
+      warn('missing-or-changed');
+      continue;
+    }
+    intact++;
+    bytes += f.bytes;
+    const field = (key) => new RegExp('^' + key + ':\\s*(\\d{4}-\\d{2}-\\d{2})', 'm').exec(body)?.[1];
+    const age = (key) => (field(key) ? (Date.now() - Date.parse(field(key))) / 86400000 : 0);
+    if (age('updated') > 60) warn('review-age');
+    if (age('verified_at') > 30) warn('evidence-age');
+    if (f.kind === 'inbox' && Math.max(age('updated'), age('created')) > 7) warn('pending-age');
+    if (f.kind === 'lesson') {
+      lessons++;
+      const candidates = body
+        .split('\n')
+        .filter((l) => /^- /.test(l) && !/[0-9\x60]|\[\[|https?:|출처|근거|verified_at/i.test(l));
+      if (candidates.length) warn('check-evidence', { lines: candidates.length });
+    }
+    if (f.kind === 'check') cases += (body.match(/^- (?:기대|expected): .+/gim) ?? []).length;
+    if (/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)/.test(body)) warn('local-path');
+    if (f.bytes > 65536 || body.split('\n').length > 500 || /^.{601}/mu.test(body)) warn('large-page');
+    for (const line of new Set(
+      body
+        .split('\n')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 65 && !t.startsWith('|')),
+    )) {
+      const id = sha(line);
+      if (seen.has(id)) warn('repeated-line', { other: seen.get(id) });
+      else seen.set(id, f.key);
+    }
+  }
+  // A digest match alone cannot establish that the copied pages are still traversable.
+  let restoredLinks;
+  try {
+    const pages = transferPlan(scanLibrary(dirname(inside(root, ref.index)), 'generic'));
+    const known = new Set(ref.linkIssues.map((row) => digest([row.path, row.type, row.line])));
+    const added = pages.linkIssues.filter((row) => !known.has(digest([row.path, row.type, row.line])));
+    restoredLinks = {
+      total: pages.links.total,
+      issues: pages.linkIssues.length,
+      added: added.length,
+      index: pages.files.some((f) => f.path === '_index.md'),
+      omitted: pages.omitted.issues,
+    };
+    for (const row of added) issues.push({ reason: 'copy-' + row.type, line: row.line, path: row.path });
+  } catch {
+    restoredLinks = { index: false };
+    issues.push({ reason: 'check-copied-links' });
+  }
+  let comparison;
+  if (input.from) {
+    const scan = scanLibrary(input.from, input.format ?? 'auto');
+    const map = new Map(scan.files.map((f) => [f.path, f.hash]));
+    const changed = ref.files.filter((f) => map.get(f.path) !== f.hash);
+    const prior = new Set(ref.files.map((f) => f.path));
+    comparison = {
+      changedOrMissing: changed.length,
+      added: scan.files.filter((f) => !prior.has(f.path)).length,
+      total: scan.files.length,
+    };
+  }
+  return {
+    library: ref.id,
+    total: ref.files.length,
+    intact,
+    bytes,
+    links,
+    restoredLinks,
+    cases,
+    lessons,
+    comparison,
+    issues,
+    ok:
+      intact === ref.files.length &&
+      restoredLinks.index &&
+      !restoredLinks.added &&
+      !restoredLinks.omitted &&
+      (!comparison || (!comparison.changedOrMissing && !comparison.added)),
+  };
+}
+
+export function assign(state, input) {
+  const ref = library(state, input.library, input.work);
+  if (!Array.isArray(input.keys) || !input.keys.length || new Set(input.keys).size !== input.keys.length)
+    throw Error('Choose distinct source keys.');
+  const work = workBy(state, input.target);
+  const moved = input.keys.map((key) => {
+    const page = ref.files.find((f) => f.key === key);
+    if (!page) throw Error('Unknown source key.');
+    const previous = page.target;
+    page.target = work.id;
+    return { key, path: page.path, previous };
+  });
+  return { library: ref.id, work: work.id, title: work.title, moved, approved: 0 };
+}
+
+// Search only local copies. A connected agent can see only explicitly published passages.
+export function sources(root, state, input) {
+  const ref = library(state, input.library, input.work, !!input.by);
+  const query = String(input.query ?? '')
+    .normalize()
+    .toLowerCase();
+  const selected = [];
+  for (const f of ref.files) {
+    if (input.key !== undefined && input.key !== f.key) continue;
+    const grant = state.grants.find((g) => g.library === ref.id && g.key === f.key && g.work === input.work);
+    if (input.by && !grant) continue;
+    const body = checked(root, f);
+    const text = input.by ? excerpt(body, grant) : body;
+    const lines = text.split('\n');
+    const line = query ? lines.findIndex((s) => s.normalize().toLowerCase().includes(query)) : -1;
+    if (query && line === -1 && !f.path.normalize().toLowerCase().includes(query)) continue;
+    selected.push({
+      key: f.key,
+      path: f.path,
+      kind: f.kind,
+      area: f.area,
+      ...(input.by ? {} : { target: f.target }),
+      approved: !!grant,
+      ...(input.key ? { text } : line >= 0 ? { line: line + 1, excerpt: lines[line].slice(0, 280) } : {}),
+    });
+  }
+  return { library: ref.id, pages: selected };
+}
+function excerpt(body, input) {
+  const lines = body.split('\n'),
+    a = input.first ?? 1,
+    b = input.last ?? lines.length;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a || b > lines.length)
+    throw Error('Select a valid line range.');
+  return lines.slice(a - 1, b).join('\n');
+}
+export function publish(root, state, input) {
+  const ref = library(state, input.library, input.work);
+  const f = ref.files.find((p) => p.key === input.key);
+  if (!f) throw Error('Unknown source.');
+  const key = { library: ref.id, key: f.key, work: workBy(state, input.target ?? input.work).id };
+  state.grants = state.grants.filter((g) => !(g.library === key.library && g.key === key.key && g.work === key.work));
+  if (input.revoke === true) return { ...key, revoked: true };
+  const text = excerpt(checked(root, f), input);
+  if (!text.trim()) throw Error('Empty reference.');
+  checkPreference(text);
+  state.grants.push({ ...key, first: input.first, last: input.last, hash: sha(text) });
+  return { ...key, text, scope: 'reference-only' };
+}
+export function noteProposal(root, state, input) {
+  const w = workBy(state, input.work);
+  const body = read(inside(root, w.note));
+  if (!Number.isInteger(input.first)) throw Error('Select note lines with first and last.');
+  const text = excerpt(body, input);
+  return { ...input, text, source: w.id + '@' + sha(body).slice(0, 12) + '#' + input.first };
+}
+
+export function sourceProposal(root, state, input) {
+  const lib = library(state, input.library, input.work);
+  const f = lib.files.find((f) => f.key === input.key);
+  if (!f || !Number.isInteger(input.first) || !Number.isInteger(input.last))
+    throw Error('Select a source and an explicit line range.');
+  const text = excerpt(checked(root, f), input);
+  const work = workBy(state, input.target ?? f.target ?? input.work).id;
+  return {
+    ...input,
+    work,
+    text,
+    source: lib.id + '/' + f.key + '@' + f.hash.slice(0, 12) + '#' + input.first + '-' + input.last,
+  };
+}
+
+// Prior releases stored checks, not the worker's answer. Preserve the reviewed history
+// without activating a decision in a potentially wider workspace.
+export function previous(root, state, input, action) {
+  const work = workBy(state, input.work).id;
+  const id = input.library;
+  if (!validId(id)) throw Error('Choose a local history ID.');
+  state.archives ??= [];
+  const row = state.archives.find((a) => a.id === id);
+  if (action === 'history') {
+    if (!row || row.work !== work) throw Error('Unknown archive.');
+    return { project: row.project, items: row.items, tasks: row.tasks };
+  }
+  if (action === 'legacy') {
+    if (
+      row ||
+      !validId(input.project) ||
+      typeof input.from !== 'string' ||
+      resolve(input.from) !== input.from ||
+      overlaps(input.from, root)
+    )
+      throw Error('Choose an unused archive, work ID and prior private directory.');
+    const old = loadState(input.from, input.project);
+    if (!old.items.length && !old.tasks.length) throw Error('No prior project ledger.');
+    const hash = digest(old);
+    state.archives.push({ id, work, project: old.project, items: old.items, tasks: old.tasks, hash });
+    return { work, id, hash, items: old.items.length, tasks: old.tasks.length, activated: 0 };
+  }
+  const item = row?.items.find((i) => i.id === input.item);
+  if (
+    !item ||
+    row.work !== work ||
+    item.status !== 'applied' ||
+    !['decision', 'fact'].includes(item.kind) ||
+    (item.workflow ?? null) !== (input.workflow ?? null)
+  )
+    throw Error('Review an applied item and its original workflow.');
+  return {
+    work,
+    topic: item.topic,
+    text: item.text,
+    checks: item.checks ?? undefined,
+    kind: item.kind,
+    source: 'archive/' + id + '/' + item.id,
+    expiry: input.expiry,
+  };
+}

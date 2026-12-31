@@ -21,5 +21,6 @@ try {
   const run = (...args) => execFileSync(process.execPath, args, { cwd, env, stdio: 'inherit' });
   run('--test',...tests.map(file => join('test',file)));
   run('src/cli.mjs','demo');
+  if (readdirSync(join(cwd, 'src')).includes('tactpin.mjs')) run('src/tactpin.mjs','try');
   if (readdirSync(home).length) throw Error('Unexpected files left in the isolated outer home.');
 } finally { rmSync(temp, { force: true, recursive: true }); }

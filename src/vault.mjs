@@ -1,0 +1,233 @@
+// One portable knowledge ledger. The device registration, host grants and lock never travel.
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { plainFile, overlaps, validId } from './projects.mjs';
+
+export const release = '0.6.0';
+const source = dirname(fileURLToPath(import.meta.url));
+const modules =
+  'tactpin engine vault pages queue library transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
+    .split(' ')
+    .map((n) => n + '.mjs');
+export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export const digest = (data) => sha(JSON.stringify(data));
+export const stat = (p) => lstatSync(p, { throwIfNoEntry: false });
+export const make = (path) => mkdirSync(path, { recursive: true, mode: 0o700 });
+export const exclusive = (p, data) => writeFileSync(p, data, { flag: 'wx', mode: 0o600 });
+export const ledgerName = '.tactpin/state.json';
+
+export function safeDir(path) {
+  if (!isAbsolute(path) || resolve(path) !== path || path === sep || /[\0\r\n]/.test(path))
+    throw Error('Use an absolute local directory.');
+  for (let d = path; d !== dirname(d); d = dirname(d)) {
+    const s = stat(d);
+    if (s && (!s.isDirectory() || stat(join(d, '.git'))))
+      throw Error('Keep the folder outside Git and avoid linked directories.');
+  }
+}
+
+export function inside(root, key) {
+  if (
+    typeof key !== 'string' ||
+    !key ||
+    key.split('/').some((n) => !n || n === '.' || n === '..') ||
+    /[\x00-\x1f\\]/.test(key)
+  )
+    throw Error('Invalid page path.');
+  const p = join(root, key);
+  safeDir(dirname(p));
+  if (!p.startsWith(root + sep)) throw Error('Invalid page location.');
+  return p;
+}
+
+export function read(p, max = 128 * 1024 * 1024) {
+  if (!plainFile(p) || stat(p).size > max) throw Error('Missing or oversized local file.');
+  return readFileSync(p, 'utf8');
+}
+
+function replace(p, body) {
+  const tmp = p + '.' + randomUUID() + '.tmp';
+  plainFile(p);
+  try {
+    exclusive(tmp, body);
+    renameSync(tmp, p);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+export function disk(home) {
+  safeDir(home);
+  if (realpathSync(home) !== home) throw Error('Use a canonical home path.');
+  const base = join(home, '.local/share/tactpin'),
+    device = join(base, 'personal');
+  const dir = join(base, 'releases', release);
+  safeDir(dir);
+  safeDir(device);
+  return { home, base, device, dir, runtime: join(dir, 'tactpin.mjs'), registry: join(device, 'device.json') };
+}
+
+export function checkRoot(d, root) {
+  safeDir(root);
+  if (overlaps(d.base, root) || overlaps(root, join(d.home, '.tactpin')) || overlaps(root, source))
+    throw Error('Use a separate folder for personal work.');
+}
+
+export function runtimePlan(d) {
+  const contents = modules.map((name) => [name, read(join(source, name))]);
+  const current = stat(d.dir);
+  if (current)
+    for (const [name, body] of contents) {
+      if (read(join(d.dir, name)) !== body)
+        throw Error('Installed runtime differs. Keep the old release for recovery and inspect before replacing.');
+    }
+  return {
+    digest: digest(contents),
+    apply() {
+      if (current) return;
+      const tmp = d.dir + '.' + randomUUID();
+      make(tmp);
+      try {
+        for (const [name, body] of contents) exclusive(join(tmp, name), body);
+        if (stat(d.dir)) throw Error('Install changed. Preview again.');
+        renameSync(tmp, d.dir);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+function load(root, expected) {
+  const raw = read(inside(root, ledgerName));
+  const hash = sha(raw);
+  if (expected && hash !== expected) throw Error('Local ledger changed. Inspect your backup before reconnecting.');
+  const s = JSON.parse(raw);
+  const fields = ['works', 'rules', 'tasks', 'events', 'exceptions', 'questions', 'libraries'];
+  if (
+    s.schema !== 6 ||
+    !['ko', 'en'].includes(s.lang) ||
+    !fields.every((f) => Array.isArray(s[f])) ||
+    !s.works.every((w) => validId(w.id) && typeof w.title === 'string' && typeof w.note === 'string') ||
+    new Set(s.works.map((w) => w.id)).size !== s.works.length ||
+    !Number.isSafeInteger(s.sequence)
+  )
+    throw Error('Invalid workspace format.');
+  for (const w of s.works) inside(root, w.note);
+  for (const entry of s.libraries) for (const p of entry.files) inside(root, p.page);
+  return { s, hash };
+}
+
+export function current(d) {
+  if (!plainFile(d.registry)) return null;
+  const meta = JSON.parse(read(d.registry, 8 * 1024 * 1024));
+  checkRoot(d, meta.root);
+  if (!/^[0-9a-f]{64}$/.test(meta.hash)) throw Error('Invalid local registration.');
+  const { s } = load(meta.root, meta.hash);
+  return {
+    root: meta.root,
+    state: { ...s, connections: meta.connections, sources: meta.sources ?? [] },
+    hash: meta.hash,
+    stamp: digest(meta),
+  };
+}
+
+export function restore(root) {
+  const { s, hash } = load(root);
+  for (const w of s.works) read(inside(root, w.note));
+  for (const l of s.libraries)
+    for (const p of l.files) {
+      if (sha(read(inside(root, p.page))) !== p.hash) throw Error('Restore requires intact source pages.');
+    }
+  // A moved copy has no right to send, consume old exceptions or invoke an old host.
+  return {
+    hash,
+    state: {
+      ...s,
+      connections: [],
+      exceptions: [],
+      routes: {},
+      dispatches: s.dispatches.map((item) => ({ question: item.question, status: 'review-delivery' })),
+      receipts: [],
+      sources: [],
+    },
+  };
+}
+
+export function locked(d, run) {
+  make(d.device);
+  const lock = join(d.device, 'lock');
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch {
+    throw Error('Another update is in progress. Retry after it finishes.');
+  }
+  try {
+    return run();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+// Stage all edits first. A failed side effect restores the prior files. A process interruption
+// between ledger and device replacement leaves a hash mismatch and blocks delivery.
+export function persist(d, root, state, writes, effect, expected) {
+  const dir = join(root, '.tactpin');
+  safeDir(dir);
+  const undo = [];
+  const save = (path, body, old) => {
+    const created = [];
+    for (let dir = dirname(path); !stat(dir); dir = dirname(dir)) created.push(dir);
+    for (const dir of created.reverse()) {
+      mkdirSync(dir, { mode: 0o700 });
+      undo.push(() => rmdirSync(dir));
+    }
+    if (old === null) exclusive(path, body);
+    else {
+      if (read(path) !== old) throw Error('A local edit occurred. Preview again.');
+      replace(path, body);
+    }
+    undo.push(() => {
+      if (read(path) === body) old === null ? rmSync(path) : replace(path, old);
+    });
+  };
+  try {
+    // Claim the destination before any links can be activated.
+    if (!stat(root)) {
+      mkdirSync(root, { mode: 0o700 });
+      undo.push(() => rmdirSync(root));
+    }
+    if (!stat(dir)) {
+      mkdirSync(dir, { mode: 0o700 });
+      undo.push(() => rmdirSync(dir));
+    }
+    const ledger = join(root, ledgerName),
+      old = plainFile(ledger) ? read(ledger) : null;
+    if ((old === null ? null : sha(old)) !== expected) throw Error('Workspace changed during update.');
+    for (const w of writes) save(inside(root, w.key), w.body, w.old);
+    if (effect) undo.push(effect());
+    const { connections, sources, ...portable } = state;
+    const raw = JSON.stringify(portable) + '\n';
+    if (Buffer.byteLength(raw) > 128 * 1024 * 1024)
+      throw Error('Workspace size limit reached. Archive older work before continuing.');
+    save(ledger, raw, old);
+    replace(d.registry, JSON.stringify({ root, connections, sources, hash: sha(raw) }) + '\n');
+  } catch (e) {
+    for (const fn of undo.reverse())
+      try {
+        fn?.();
+      } catch {}
+    throw e;
+  }
+}
