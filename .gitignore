@@ -8,3 +8,9 @@ node_modules/
 .tactpin/
 .tmp/
 coverage/
+
+# Local design research
+.showpiece/*/refs/
+.showpiece/*/captures/
+# Keep unselected concepts and working files local
+.showpiece/

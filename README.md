@@ -1,54 +1,62 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-dark.svg">
-    <img src="brand/lockup.svg" width="352" alt="Tactpin">
-  </picture>
-</p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="brand/lockup-dark.svg"><img src="brand/lockup.svg" width="248" alt="Tactpin"></picture></p>
 
-# Teach one agent. Check the next.
+# Teach it once. Check the next agent.
 
-“Put failed orders first, even when there are fewer.” Decide once whether this applies to one draft or every weekly report. Tactpin gives a second agent the approved instruction and checks whether its next report followed it.
+“Put failed orders first, even when there are fewer.” Tell Claude Code once. When Codex CLI takes the next weekly report, Tactpin supplies the rule you approved and checks the order of its answer.
 
-[한국어](README.ko.md) · [Installation and commands](INSTALL.md) · [Migration and recovery in Korean](docs/personal.ko.md) · [Legacy 0.5](INSTALL-0.5.md)
+[한국어](README.ko.md) · **[Download v0.6.1](https://github.com/sh5623/tactpin/releases/tag/v0.6.1)** · [Install](INSTALL.md) · [How it works](docs/architecture.md) · [MIT](LICENSE)
 
-## Try two answers in a disposable folder
+[![The first report leads with seven slow searches. After one correction, a different agent puts the two failed orders first.](brand/handoff-en.svg)](#try-it-without-installing)
 
-Use Node.js 20+ and the complete 0.6 package. No API key or Git project is required.
+## Give your agent one request
+
+Copy this into your agent. Start with one job, with or without a Git project or bot.
+
+```text
+Use https://github.com/sh5623/tactpin at v0.6.1 and follow INSTALL.md to set up Tactpin.
+Start with weekly reports and connect only this agent.
+Show me the files and instructions before applying changes. Leave existing notes alone.
+```
+
+| Start here | What you get |
+|---|---|
+| [Agent skill](https://github.com/sh5623/tactpin/releases/download/v0.6.1/tactpin-skill-v0.6.1.zip) | Unzip the complete `tactpin/` folder into your host's skills directory. It includes the engine and instructions. |
+| [Plugin marketplace](https://github.com/sh5623/tactpin/releases/download/v0.6.1/tactpin-plugin-0.6.1.zip) | Add the extracted top-level folder in Claude Code or Codex CLI. [Installation commands](INSTALL.md#pick-one-entry-point) |
+| [Tagged source](https://github.com/sh5623/tactpin/tree/v0.6.1) | Inspect the code or configure the CLI yourself. [Checksums](https://github.com/sh5623/tactpin/releases/download/v0.6.1/SHA256SUMS.txt) |
+
+## Try it without installing
+
+Use Node.js 20+ on macOS or Linux.
 
 ```sh
+git clone --depth 1 --branch v0.6.1 https://github.com/sh5623/tactpin.git
+cd tactpin
 node src/tactpin.mjs try
 ```
 
-Two sample agents disagree on the same topic. One review settles it. The engine checks the order of two sample answers and removes the temporary workspace. It makes no model calls.
+Two sample agents disagree. One question settles the order. The demo checks two sample reports and returns `failed` for the reversed answer and `passed` for the corrected one. It removes its temporary folder on exit. No model call or API key is needed.
 
-## Load the local plugin
+| Your choice | This report | Next week's agent |
+|---|---|---|
+| Use once | Failed orders first | Back to volume |
+| Keep for this work | Failed orders first | Failed orders first |
+| Keep the old rule | By volume | By volume |
 
-After unpacking the local marketplace, use its absolute path in Claude Code.
+## Your work lives in a folder you own
 
 ```text
-/plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.1
-/plugin install tactpin@tactpin-local
+~/Tactpin/
+├── Start.md
+└── Work/
+    └── Weekly report.md
 ```
 
-For Codex CLI, use `codex plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.1` followed by `codex plugin add tactpin@tactpin-local`.
+Open it in Obsidian, Orca or your editor. Edit the notes freely. Choose which passages become references or instructions. Shared decisions, imported sources and verification records appear as you use them. Include the hidden `.tactpin` ledger in backups.
 
-## Start with one job
+- **Connect the tools you use.** Keep one agent, add a skill to an existing bot, or prepare a new local bot workspace. Even two bots on the same host have separate registrations.
+- **Check the handoff.** Pin instructions and checks to the task. Revisit affected drafts after a change. Two consecutive failures on the same check pause retries for review.
+- **Bring your Markdown.** Assign each page to work, keep conflicting passages on hold and test recovery before switching. Classifying a page never publishes its contents.
 
-Load the packaged Tactpin skill or give a trusted agent the full downloaded directory and ask it to follow [INSTALL.md](INSTALL.md).
+Your host runs workers, schedules jobs and sends messages. The engine checks explicit text conditions. Factual quality still needs review. Use separate OS permissions for mutually untrusted processes.
 
-> Set up Tactpin for weekly reports with this agent. Show me the folder and connection before applying changes.
-
-Open `~/Tactpin/Start.md` in your editor. Begin with one editable work note. Records, shared decisions and imported source pages appear as needed. Include the hidden `.tactpin` directory in backups.
-
-Connect an existing bot, provision a new local bot folder or keep working with just an agent. Multiple connections can share a host. Each has its own scope, roles and generation. Use a local skill, a supported project hook, the CLI or a [stdio MCP connection](INSTALL.md#stdio-mcp).
-
-## What you can check
-
-- See which instructions and assumptions a task used. Recheck affected drafts after a decision and keep stale results out of successful checks.
-- Correct a standing decision or limit an exception to a single handoff. A repeated failure opens a single review for that topic.
-- Check observed revisions, task results, expired evidence and owner corrections. A literal check cannot establish factual quality.
-- Bring selected Markdown into a local reference library. Choose passages for publication or turn them into proposed instructions.
-
-The host runs workers, owns permissions and handles schedules and messages. The engine never contacts a provider. Keep local files private. Separate credentials and an OS boundary are required for mutually untrusted processes.
-
-[MIT](LICENSE)
+[CLI and MCP](INSTALL.md#stdio-mcp) · [Review an import](INSTALL.md#review-a-complete-library-in-061) · [0.5 recovery](INSTALL-0.5.md)
