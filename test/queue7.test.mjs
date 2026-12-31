@@ -165,13 +165,13 @@ test('a hold waits for the owner, and a release never forces a second copy', (t)
   assert.equal(rows()[0].question, wording);
 });
 
-test('a different text or a row with another Tactpin reference never holds a question', (t) => {
+test('different wording and ambiguous titles do not stop a new delivery', (t) => {
   const others = [
     { id: 'n-1', source: 'owner-correction', question: wording + ' today' },
     { id: 'n-2', source: 'owner-correction', topic: wording },
     { id: 'n-3', source: 'owner-correction', question: 'priority' },
     { id: 'n-4', source: 'owner-correction', question: 'Orders first' },
-    { id: 't-1', source: 'tactpin', topic: 'tactpin-other', ref: 'tactpin:' + '0'.repeat(32), question: wording },
+    { id: 't-1', source: 'tactpin', topic: 'tactpin-other', ref: 'tactpin:' + '0'.repeat(32), question: wording + ' tomorrow' },
   ];
   const { run, msg, rows } = fixture(t, others);
   const sent = run('sync', msg);
@@ -181,6 +181,22 @@ test('a different text or a row with another Tactpin reference never holds a que
   assert.equal(sent.existing, undefined);
   assert.deepEqual(rows().slice(0, others.length), others);
   assert.equal(rows().length, others.length + 1);
+});
+
+test('a different Tactpin installation with the same question cannot cause a duplicate or import its answer', (t) => {
+  const foreign = { ...earlier, source: 'tactpin', topic: 'tactpin-retired', ref: 'tactpin:' + '0'.repeat(32) };
+  const { run, msg, rows, calls, saved } = fixture(t, [foreign]);
+  for (let i = 0; i < 2; i++) {
+    const result = run('sync', msg);
+    assert.equal(result.status, 'review-needed');
+    assert.equal(result.added, false);
+    assert.equal(result.externalId, null);
+    assert.deepEqual(result.existing, [foreign.id]);
+    assert.equal(result.matchCount, 1);
+  }
+  assert.deepEqual(calls(), ['list', 'list']);
+  assert.deepEqual(rows(), [foreign]);
+  assert(!saved().includes(foreign.answer));
 });
 
 test('a hold names at most eight matching rows, also without a Tactpin source or reference field', (t) => {

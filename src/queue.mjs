@@ -24,11 +24,10 @@ function inspect(c, script) {
 }
 
 // The bot may already hold this question from before Tactpin. Width, case and spacing never
-// make a second question. A row without a Tactpin reference stays the bot's own.
+// make a second question. A row from another installation also stays with its sender.
 const HELD = 'review-needed';
 const plain = (value) =>
   typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase() : '';
-const native = (row) => typeof row.ref !== 'string' || !row.ref.startsWith('tactpin:');
 
 export function configureQueue(state, c, input) {
   const work = input.work;
@@ -114,14 +113,15 @@ export function syncQueue(home, state, input) {
     const candidate = q.proposals.length === 1 ? plain(q.proposals[0].text) : '';
     const twins = rows.filter((r) => {
       const question = plain(r.question);
-      if (!native(r) || !question) return false;
+      if (!question) return false;
       if (question === full) return true;
       // A title or a short answer alone is ambiguous. Match a standalone
       // question or the complete proposal stored under the very same topic.
       if (question === title && question.endsWith('?')) return true;
       return question === candidate && (question.endsWith('?') || plain(r.topic) === title);
     }).map((r) => r.id);
-    const existing = [...new Set(twins)].slice(0, 8);
+    const unique = [...new Set(twins)];
+    const existing = unique.slice(0, 8);
     if (prior || existing.length) {
       const hold = prior ?? { question: q.id, by, generation: c.generation, ref, status: HELD, existing };
       if (!prior) state.dispatches.push(hold);
@@ -135,6 +135,7 @@ export function syncQueue(home, state, input) {
         approved: false,
         status: HELD,
         existing: hold.existing,
+        matchCount: unique.length,
       };
     }
     const id = invoke(
