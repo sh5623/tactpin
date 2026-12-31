@@ -1,6 +1,6 @@
 {
   "name": "tactpin",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Create a local work folder and share reviewed guidance across agents and bots.",
   "author": {
     "name": "sh5623"

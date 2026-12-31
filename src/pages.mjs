@@ -104,6 +104,99 @@ export function buildPages(state, root, writes, newIds = []) {
     ),
     '',
   ];
+  const reviewed = state.libraries.filter((ref) => ref.organized);
+  const placement = (ref) => l.log + '/' + say('이전 검토', 'Migration') + '-' + ref.id + '.md';
+  const type = (mode) =>
+    ko
+      ? {
+          decision: '판단 기준',
+          reference: '참고',
+          candidate: '검토 후보',
+          procedure: '절차',
+          archive: '보관',
+          case: '검진 전용',
+          private: '소유자 전용',
+        }[mode]
+      : mode;
+  const labelsById = new Map(state.works.map((w) => [w.id, w.title]));
+  for (const ref of reviewed) {
+    const page = placement(ref),
+      rows = [
+        '# ' + say('이전 검토', 'Migration review') + ' · ' + ref.id,
+        '',
+        link(say('내 업무', 'Start'), 'Start.md', page),
+        '',
+        say(
+          '문서 배치는 발행 승인이 아닙니다. 원문은 보존되며, 다른 업무에서의 참조는 소유자에게만 표시됩니다.',
+          'Placement does not share these pages with agents. Related work links are for owner navigation.',
+        ),
+        '',
+      ];
+    const evidence = (proof) => {
+      const doc = proof && ref.files.find((f) => f.path === proof.path);
+      return doc ? ' · ' + link(say('근거', 'Evidence') + ' ' + doc.key + ' / ' + proof.line, doc.page, page) : '';
+    };
+    const actions = {
+      mask: '경로 가림',
+      example: '예시 또는 상대 경로',
+      segment: '구간별 검토',
+      hold: '전달 보류',
+      supported: '교차 근거 확인',
+    };
+    const risks = { 'local-path': '경로', 'large-page': '장문', 'check-evidence': '근거' };
+    for (const w of state.works) {
+      const files = ref.files.filter((f) => f.target === w.id);
+      if (!files.length) continue;
+      rows.push('## ' + link(w.title, w.note, page) + ' (' + files.length + ')', '');
+      for (const f of files) {
+        rows.push(
+          '### ' + f.key + ' · ' + link(f.path, f.page, page),
+          '',
+          '**' + type(f.mode) + '** · ' + flat(f.reason),
+          '',
+        );
+        if (f.related.length)
+          rows.push(
+            say('함께 보는 업무', 'Related work') + ' · ' + f.related.map((id) => flat(labelsById.get(id))).join(', '),
+            '',
+          );
+        for (const r of f.reviews)
+          rows.push(
+            '- ' +
+              (ko ? risks[r.reason] : r.reason) +
+              ' · ' +
+              (ko ? actions[r.action] : r.action) +
+              ' · ' +
+              (r.locations.join(', ') || say('문서 전체', 'document')) +
+              ' — ' +
+              flat(r.note) +
+              evidence(r.evidence),
+          );
+        for (const h of f.holds)
+          rows.push(
+            '- ' +
+              say('전달 보류', 'Withheld') +
+              ' · ' +
+              h.first +
+              '–' +
+              h.last +
+              ' — ' +
+              flat(h.note) +
+              evidence(h.evidence),
+          );
+        rows.push('');
+      }
+    }
+    view(page, rows);
+    index.push(
+      '- ' +
+        link(say('이전 검토', 'Migration review') + ' · ' + ref.id, page) +
+        ' · ' +
+        ref.files.length +
+        say('개 문서', ' documents'),
+      '',
+    );
+  }
   for (const w of state.works) {
     const count = state.connections.filter((c) => c.works.includes(w.id)).length;
     const rules = state.rules.filter(
@@ -136,7 +229,19 @@ export function buildPages(state, root, writes, newIds = []) {
       say('연결 ' + count + '개 · 기준 ' + rules.length + '개', 'Connections ' + count + ' · rules ' + rules.length),
     );
     for (const r of rules) index.push('- ' + flat(r.topic) + ' · v' + r.revision + '  ' + flat(r.text).slice(0, 130));
-    for (const f of assigned) index.push('- ' + link(f.path, f.page));
+    for (const f of assigned.filter((f) => !f.mode)) index.push('- ' + link(f.path, f.page));
+    for (const ref of reviewed) {
+      const direct = ref.files.filter((f) => f.target === w.id).length;
+      const related = ref.files.filter((f) => f.related.includes(w.id)).length;
+      if (direct || related)
+        index.push(
+          '- ' +
+            link(
+              say('배정 ' + direct + '개 · 관련 ' + related + '개', 'Assigned ' + direct + ' · related ' + related),
+              placement(ref),
+            ),
+        );
+    }
     for (const ref of refs) index.push('- ' + link(l.refs + ' · ' + ref.id + ' (' + ref.files.length + ')', ref.index));
     index.push('');
   }

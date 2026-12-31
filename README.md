@@ -26,11 +26,11 @@ Two sample agents disagree on the same topic. One review settles it. The engine 
 After unpacking the local marketplace, use its absolute path in Claude Code.
 
 ```text
-/plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.0
+/plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.1
 /plugin install tactpin@tactpin-local
 ```
 
-For Codex CLI, use `codex plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.0` followed by `codex plugin add tactpin@tactpin-local`.
+For Codex CLI, use `codex plugin marketplace add /absolute/path/to/tactpin-plugin-0.6.1` followed by `codex plugin add tactpin@tactpin-local`.
 
 ## Start with one job
 

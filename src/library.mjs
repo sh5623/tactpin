@@ -103,19 +103,17 @@ export function previewImport(root, state, input, writes, newIds) {
       ),
     '',
   ]);
-  writes.push({
-    key: index,
-    body: [
-      '# ' + w.title + ' · ' + id,
-      '',
-      state.lang === 'ko'
-        ? '원문 보관본입니다. 적용할 항목만 확인하고 승인하세요.'
-        : 'Reference copies. Review individual items before use.',
-      '',
-      ...rows,
-    ].join('\n'),
-    old: null,
-  });
+  const indexBody = [
+    '# ' + w.title + ' · ' + id,
+    '',
+    state.lang === 'ko'
+      ? '원문 보관본입니다. 적용할 항목만 확인하고 승인하세요.'
+      : 'Reference copies. Review individual items before use.',
+    '',
+    ...rows,
+  ].join('\n');
+  ref.indexHash = sha(indexBody);
+  writes.push({ key: index, body: indexBody, old: null });
   state.libraries.push(ref);
   return { plan, library: id, work: w.id, targets, index, files: files.length, fingerprint: ref.seen, approved: 0 };
 }
@@ -143,6 +141,8 @@ export function audit(root, state, input) {
     }
     intact++;
     bytes += f.bytes;
+    const rows = body.split('\n');
+    const locate = (fn) => rows.flatMap((line, n) => (fn(line) ? [n + 1] : []));
     const field = (key) => new RegExp('^' + key + ':\\s*(\\d{4}-\\d{2}-\\d{2})', 'm').exec(body)?.[1];
     const age = (key) => (field(key) ? (Date.now() - Date.parse(field(key))) / 86400000 : 0);
     if (age('updated') > 60) warn('review-age');
@@ -150,14 +150,15 @@ export function audit(root, state, input) {
     if (f.kind === 'inbox' && Math.max(age('updated'), age('created')) > 7) warn('pending-age');
     if (f.kind === 'lesson') {
       lessons++;
-      const candidates = body
-        .split('\n')
-        .filter((l) => /^- /.test(l) && !/[0-9\x60]|\[\[|https?:|출처|근거|verified_at/i.test(l));
-      if (candidates.length) warn('check-evidence', { lines: candidates.length });
+      const locations = locate((l) => /^- /.test(l) && !/[0-9\x60]|\[\[|https?:|출처|근거|verified_at/i.test(l));
+      if (locations.length) warn('check-evidence', { lines: locations.length, locations });
     }
     if (f.kind === 'check') cases += (body.match(/^- (?:기대|expected): .+/gim) ?? []).length;
-    if (/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)/.test(body)) warn('local-path');
-    if (f.bytes > 65536 || body.split('\n').length > 500 || /^.{601}/mu.test(body)) warn('large-page');
+    const paths = locate((line) => /(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)/.test(line));
+    if (paths.length) warn('local-path', { locations: paths, machinePath: rows.some(machine) });
+    const long = locate((line) => [...line].length > 600);
+    if (f.bytes > 65536 || rows.length > 500 || long.length)
+      warn('large-page', { locations: long, lines: rows.length, bytes: f.bytes });
     for (const line of new Set(
       body
         .split('\n')
@@ -179,7 +180,7 @@ export function audit(root, state, input) {
       total: pages.links.total,
       issues: pages.linkIssues.length,
       added: added.length,
-      index: pages.files.some((f) => f.path === '_index.md'),
+      index: pages.files.some((f) => f.path === '_index.md' && (!ref.indexHash || ref.indexHash === f.hash)),
       omitted: pages.omitted.issues,
     };
     for (const row of added) issues.push({ reason: 'copy-' + row.type, line: row.line, path: row.path });
@@ -227,6 +228,7 @@ export function assign(state, input) {
   const moved = input.keys.map((key) => {
     const page = ref.files.find((f) => f.key === key);
     if (!page) throw Error('Unknown source key.');
+    if (page.mode) throw Error('Use organize to update a reviewed assignment.');
     const previous = page.target;
     page.target = work.id;
     return { key, path: page.path, previous };
@@ -246,16 +248,15 @@ export function sources(root, state, input) {
     const grant = state.grants.find((g) => g.library === ref.id && g.key === f.key && g.work === input.work);
     if (input.by && !grant) continue;
     const body = checked(root, f);
-    const text = input.by ? excerpt(body, grant) : body;
+    const text = input.by ? grantText(body, f, grant) : body;
     const lines = text.split('\n');
     const line = query ? lines.findIndex((s) => s.normalize().toLowerCase().includes(query)) : -1;
-    if (query && line === -1 && !f.path.normalize().toLowerCase().includes(query)) continue;
+    if (query && line === -1 && (input.by || !f.path.normalize().toLowerCase().includes(query))) continue;
     selected.push({
       key: f.key,
-      path: f.path,
-      kind: f.kind,
-      area: f.area,
-      ...(input.by ? {} : { target: f.target }),
+      ...(input.by
+        ? {}
+        : { path: f.path, kind: f.kind, area: f.area, target: f.target, related: f.related ?? [], mode: f.mode }),
       approved: !!grant,
       ...(input.key ? { text } : line >= 0 ? { line: line + 1, excerpt: lines[line].slice(0, 280) } : {}),
     });
@@ -270,18 +271,57 @@ function excerpt(body, input) {
     throw Error('Select a valid line range.');
   return lines.slice(a - 1, b).join('\n');
 }
+const machine = (line) =>
+  /(?:^|[^\w./*-])(?:\/(?:Users|home)\/(?!me(?:\/|$))[^/\s\x60]+\/|[A-Z]:\\Users\\)/i.test(line);
+
+function reviewedExcerpt(body, f, input, target) {
+  if (!f.mode) return excerpt(body, input);
+  if (['archive', 'private', 'candidate', 'case'].includes(f.mode)) throw Error('This page is for local review only.');
+  if (![f.target, ...f.related].includes(target)) throw Error('Choose one of the reviewed work scopes.');
+  const { first, last } = input;
+  if (!Number.isInteger(first) || !Number.isInteger(last)) throw Error('Select specific reviewed lines.');
+  if (
+    f.holds.some((h) => h.first <= last && h.last >= first) ||
+    f.reviews.some(
+      (r) => r.action === 'hold' && (!r.locations.length || r.locations.some((n) => n >= first && n <= last)),
+    )
+  )
+    throw Error('Review the conflicting or unsupported lines before use.');
+  let text = excerpt(body, input);
+  if (f.reviews.some((r) => r.action === 'mask'))
+    text = text.replace(/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)[^\x60\n]*/g, '{{LOCAL_PATH}}');
+  if (f.reviews.some((r) => r.action === 'segment' && r.locations.some((n) => n >= first && n <= last)))
+    throw Error('Keep the oversized line in the archive. Propose a short, independently reviewed summary.');
+  if (machine(text) || Buffer.byteLength(text) > 3200) throw Error('Select a shorter portable passage.');
+  return text;
+}
+
+function grantText(body, f, grant) {
+  const text = reviewedExcerpt(body, f, grant, grant.work);
+  if (sha(text) !== grant.hash) throw Error('Reference scope or text changed. Review the grant.');
+  return text;
+}
+export function restoreGrants(root, state) {
+  return state.grants.map((g) => {
+    const f = state.libraries.find((l) => l.id === g.library)?.files.find((row) => row.key === g.key);
+    if (!f) throw Error('Restore has a dangling reference.');
+    workBy(state, g.work);
+    return { ...g, text: grantText(checked(root, f), f, g) };
+  });
+}
 export function publish(root, state, input) {
   const ref = library(state, input.library, input.work);
   const f = ref.files.find((p) => p.key === input.key);
   if (!f) throw Error('Unknown source.');
-  const key = { library: ref.id, key: f.key, work: workBy(state, input.target ?? input.work).id };
+  const key = { library: ref.id, key: f.key, work: workBy(state, input.target ?? f.target ?? input.work).id };
+  const prior = state.grants.find((g) => g.library === key.library && g.key === key.key && g.work === key.work);
   state.grants = state.grants.filter((g) => !(g.library === key.library && g.key === key.key && g.work === key.work));
   if (input.revoke === true) return { ...key, revoked: true };
-  const text = excerpt(checked(root, f), input);
+  const text = reviewedExcerpt(checked(root, f), f, input, key.work);
   if (!text.trim()) throw Error('Empty reference.');
   checkPreference(text);
   state.grants.push({ ...key, first: input.first, last: input.last, hash: sha(text) });
-  return { ...key, text, scope: 'reference-only' };
+  return { ...key, text, replaces: prior ?? null, scope: 'reference-only' };
 }
 export function noteProposal(root, state, input) {
   const w = workBy(state, input.work);
@@ -296,8 +336,8 @@ export function sourceProposal(root, state, input) {
   const f = lib.files.find((f) => f.key === input.key);
   if (!f || !Number.isInteger(input.first) || !Number.isInteger(input.last))
     throw Error('Select a source and an explicit line range.');
-  const text = excerpt(checked(root, f), input);
   const work = workBy(state, input.target ?? f.target ?? input.work).id;
+  const text = reviewedExcerpt(checked(root, f), f, input, work);
   return {
     ...input,
     work,

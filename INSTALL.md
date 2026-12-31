@@ -21,7 +21,7 @@ printf '%s\n' '{"work":"weekly","title":"Weekly report","id":"writer","host":"cl
 
 **Preview and confirm**. Show the owner the full effect, including files, connection, destination, roles and any content to publish. On approval, repeat the same JSON in the same field order with the returned `confirm` field added. A stale token means review again. Do not auto-confirm, store tokens in a script, or treat a bot's reply as permission. Local confirmation protects the plan from drift. Any program running as the owner could invoke the owner CLI, so it is not an access boundary between untrusted processes.
 
-The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.6.0/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
+The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.6.1/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
 
 ## Connect tools and bots
 
@@ -75,3 +75,13 @@ The connection provides tactpin_context, tactpin_ack, tactpin_sources, tactpin_p
 5. Preview `disconnect` with the connection ID in `id`. Revoke any external schedule in its host. Modified skills are preserved for review. Do not delete a prior engine until its links have been disconnected. An interrupted write that leaves inconsistent ledgers blocks delivery. Inspect the backup and restore in a clean environment. Remove a stale device lock only after checking no process is writing.
 
 Keep older versions independent until a full work cycle has been compared and the owner has authorized switchover. Full-folder backup and fresh enrollment remain necessary for recovery.
+
+## Review a complete library in 0.6.1
+
+Use the original import work and library in owner commands. Review before publishing. `coverage` reports each path, digest, target and warning. Providing the proposed entries additionally lists missing, changed, duplicate and new paths in drift. Compare the original folder with audit and from when available. An inferred area without an explicit placement appears under suggested.
+
+Submit `organize` with work, library, works and entries on stdin. Each new work has id, title and optional group. Include every imported path exactly once. Each entry requires path, hash, target, mode and reason. Related work IDs in related aid navigation and define eligible destinations. This operation never activates rules, hooks, schedules or grants.
+
+Choose reference, decision or procedure for reviewable excerpts. Candidate, private, archive and case (lowercase in JSON) remain owner-only. Entries with local-path, large-page or check-evidence findings require reviews with reason, action and note. Choose mask or example for paths, segment for length and supported for corroboration. A hold works for any of the three. Use a different page's path, hash and line in evidence for corroboration. Add holds with first, last, note and optional evidence for conflicting passages. Machine-specific paths cannot be exempted as examples. Oversized lines, held ranges and passages over 3,200 bytes cannot be published verbatim.
+
+Show the exact preview before confirmation. Review the generated migration page. Recheck coverage and audit after restoring a private copy. Revoke existing grants and resolve or retire conflicting proposals before reclassification. A previously reviewed source defaults to its assigned work. A new publication replaces the prior passage for this document and work. Use an earlier installed CLI for a 0.6.0 device. Restore a copy on a clean profile for 0.6.1, which uses a new ledger schema to keep old clients from bypassing review restrictions.

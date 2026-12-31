@@ -60,7 +60,7 @@ try {
       start:
         'Send {"work":"weekly","title":"Weekly report","host":"claude"} and review the preview. Repeat with its confirm field after approval.',
       commands:
-        'try start restore work connect disconnect status refresh context ack propose note questions route sync claim delivered release resolve retire delegate verify feedback health import audit assign publish sources adopt trust observe legacy history reuse',
+        'try start restore work connect disconnect status refresh context ack propose note questions route sync claim delivered release resolve retire delegate verify feedback health import audit coverage organize assign publish sources adopt trust observe legacy history reuse',
       server: 'node tactpin.mjs mcp ID GENERATION',
     });
   } else if (action === 'mcp' || action === 'hook') {

@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { plainFile, overlaps, validId } from './projects.mjs';
 
-export const release = '0.6.0';
+export const release = '0.6.1';
 const source = dirname(fileURLToPath(import.meta.url));
 const modules =
-  'tactpin engine vault pages queue library transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
+  'tactpin engine vault pages queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
     .split(' ')
     .map((n) => n + '.mjs');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -116,7 +116,7 @@ function load(root, expected) {
   const s = JSON.parse(raw);
   const fields = ['works', 'rules', 'tasks', 'events', 'exceptions', 'questions', 'libraries'];
   if (
-    s.schema !== 6 ||
+    ![6, 7].includes(s.schema) ||
     !['ko', 'en'].includes(s.lang) ||
     !fields.every((f) => Array.isArray(s[f])) ||
     !s.works.every((w) => validId(w.id) && typeof w.title === 'string' && typeof w.note === 'string') ||
@@ -135,6 +135,10 @@ export function current(d) {
   checkRoot(d, meta.root);
   if (!/^[0-9a-f]{64}$/.test(meta.hash)) throw Error('Invalid local registration.');
   const { s } = load(meta.root, meta.hash);
+  if (s.schema !== 7)
+    throw Error(
+      'Use the previous installed CLI for this device. Restore a private copy on a clean profile to upgrade.',
+    );
   return {
     root: meta.root,
     state: { ...s, connections: meta.connections, sources: meta.sources ?? [] },
@@ -146,15 +150,19 @@ export function current(d) {
 export function restore(root) {
   const { s, hash } = load(root);
   for (const w of s.works) read(inside(root, w.note));
-  for (const l of s.libraries)
+  for (const l of s.libraries) {
+    if (l.indexHash && sha(read(inside(root, l.index))) !== l.indexHash)
+      throw Error('Restore requires an intact source index.');
     for (const p of l.files) {
       if (sha(read(inside(root, p.page))) !== p.hash) throw Error('Restore requires intact source pages.');
     }
+  }
   // A moved copy has no right to send, consume old exceptions or invoke an old host.
   return {
     hash,
     state: {
       ...s,
+      schema: 7,
       connections: [],
       exceptions: [],
       routes: {},

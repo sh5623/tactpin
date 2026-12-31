@@ -46,6 +46,48 @@
 3. `adopt`에는 work, library, key, first, last와 topic을 넣어 반복 지침 후보를 만듭니다. checks로 검사 조건을 붙일 수 있습니다. 제안 결과의 work가 적용될 업무입니다. 사용자가 승인하기 전에는 적용되지 않습니다.
 4. `legacy`는 이전 0.5의 비공개 기록에서 프로젝트 하나의 이력을 읽습니다. 이전 판정을 새 업무 실적으로 세지 않습니다. 기존 0.5의 설정이나 훅을 새 엔진에 복사하지 않습니다.
 
+## 0.6.1에서 모든 문서를 대조하는 방법
+
+원본을 반입한 뒤, 연결에 참고 자료를 발행하기 전에 소유자가 검토합니다. 아래 명령은 설치 결과에서 받은 실행 파일 경로를 사용합니다. 검토 파일은 비공개 위치에 두고 저장소에 커밋하지 마세요.
+
+```sh
+printf '%s\n' '{"work":"weekly","library":"first"}' | node "$engine" coverage
+node "$engine" coverage < review.json
+node "$engine" organize < review.json
+```
+
+첫 번째 조회는 원래 위치, 문서별 SHA-256, 소속 제안과 경고 위치를 보여 줍니다. 두 번째 조회는 검토 파일에 비해 추가·변경·누락·중복된 경로를 drift에 표시합니다. 원문 자체와의 비교에는 from 경로를 명시한 audit도 실행하세요. 이전 이후 원문이 바뀌었다면 변경분부터 다시 대조합니다.
+
+예시는 원문이 한 개뿐인 자료실입니다. 실제로는 모든 문서를 한 번씩 포함하고 hash를 조회 결과로 교체합니다.
+
+```json
+{
+  "work": "weekly",
+  "library": "first",
+  "works": [{"id": "returns", "title": "반품 처리", "group": "운영"}],
+  "entries": [{
+    "path": "반품.md",
+    "hash": "문서의 SHA-256",
+    "target": "returns",
+    "related": ["weekly"],
+    "mode": "procedure",
+    "reason": "반품 확인 순서와 주간 집계 기준을 함께 찾기 위해",
+    "reviews": [],
+    "holds": []
+  }]
+}
+```
+
+- 각 문서의 target은 담당 업무, related는 함께 찾아볼 업무입니다. 관련 업무도 자동으로 자료를 받지 않습니다.
+- reference, decision, procedure는 줄 범위로 검토해 발행할 수 있습니다. candidate, private, archive, case는 각각 미확정 후보, 소유자 전용, 보관용, 검진용으로 분류하며 발행과 지침 제안을 모두 막습니다.
+- reviews에는 경고별로 reason, action, note를 넣습니다. local-path는 mask, example, hold 중 선택하고 실제 기기 경로를 예시로 면제할 수 없습니다. large-page는 segment 또는 hold를 선택합니다. 600자를 초과하는 줄은 그대로 발행하지 않고 짧은 새 메모에 근거를 남겨 검토합니다. check-evidence는 supported 또는 hold로 처리합니다. supported에는 다른 자료의 path, hash, line을 담은 evidence가 필요합니다.
+- holds에는 first, last, note를 명시해 상충하는 구간을 보류합니다. 반례 문서의 path, hash, line을 evidence에 추가할 수 있습니다. 원문과 충돌 문장 모두 지우지 않습니다.
+- organize의 첫 결과는 미리보기입니다. 적용 전에 검토한 JSON에 confirm을 추가해 다시 실행합니다. 자료 배치만 바뀌며 활성 기준과 권한은 늘어나지 않습니다. 이전 검토 페이지가 기록 폴더에 생깁니다.
+- 연결에 전달할 때는 publish나 adopt에 원래 자료실 work, library, key, first, last를 명시합니다. target을 생략하면 배정한 업무로 좁힙니다. 같은 업무와 문서에 다시 발행하면 기존 발췌를 대체합니다. 검토 후에는 승인 단계에서도 허용된 대상과 원문을 재확인합니다.
+- 이미 발행했거나 제안 중인 자료는 먼저 기존 범위를 확인하고 정리합니다. 검토가 끝난 문서를 다시 배정하려면 전체 검토 파일을 수정해 적용합니다. 원래 확인한 문서가 달라지면 재검토해야 합니다.
+
+0.6.0에서 사용하던 폴더는 원래 도구로 유지하세요. 이전 버전의 검토 제한 누락을 막기 위해 0.6.1은 새 기기 등록 형식을 사용합니다. 기존 등록은 자동 갱신하지 않습니다. 별도 프로필에 폴더 전체를 복사한 뒤 restore 결과에서 승인 발췌와 적용 중인 지침을 확인하세요.
+
 ## 기존 봇이 사용자 질문을 모으고 있다면
 
 일정과 발송 권한은 봇 쪽에 그대로 둡니다. `route`에 work, 질문을 맡길 연결 ID인 to, 신뢰하는 기존 봇 내부의 로컬 큐 모듈 경로인 script를 넣어 변경 내용을 확인합니다. 이 승인은 같은 업무에서 앞으로 생길 질문에도 적용됩니다. 큐 프로그램과 의존성을 먼저 확인하세요.

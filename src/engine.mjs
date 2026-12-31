@@ -17,7 +17,18 @@ import {
   stat,
 } from './vault.mjs';
 import { addWork, buildPages, locate, workBy } from './pages.mjs';
-import { assign, audit, previous, sourceProposal, noteProposal, previewImport, publish, sources } from './library.mjs';
+import { coverage, organize } from './coverage.mjs';
+import {
+  restoreGrants,
+  assign,
+  audit,
+  previous,
+  sourceProposal,
+  noteProposal,
+  previewImport,
+  publish,
+  sources,
+} from './library.mjs';
 import { operate } from './loop.mjs';
 import { hookWork, linkStatus, planLink } from './connectors.mjs';
 
@@ -46,6 +57,7 @@ const controlled = [
   'import',
   'legacy',
   'assign',
+  'organize',
   'publish',
   'trust',
   'resolve',
@@ -61,6 +73,7 @@ function allow(d, s, action, i) {
     c.generation !== i.generation ||
     !c.works.includes(i.work) ||
     !Object.hasOwn(rights, action) ||
+    (action === 'delegate' && !c.roles.includes('read')) ||
     !c.roles.includes(rights[action])
   )
     throw Error('Unregistered, stale or unauthorized connection.');
@@ -242,14 +255,14 @@ function execute(d, action, i) {
         connections: [],
         hash: expected,
       };
-      review = { ...result, active: s.rules.filter((r) => r.active), references: s.grants };
+      review = { ...result, active: s.rules.filter((r) => r.active), references: restoreGrants(root, s) };
     } else {
       if (stat(root) || !stat(dirname(root))?.isDirectory())
         throw Error('Choose an unused folder under an existing directory.');
       const lang = input.lang ?? 'en';
       if (!['ko', 'en'].includes(lang)) throw Error('Use ko or en.');
       s = {
-        schema: 6,
+        schema: 7,
         id: digest([root, lang, input.work, d.home]),
         lang,
         sequence: 0,
@@ -296,6 +309,7 @@ function execute(d, action, i) {
     }
     if (action === 'history') return previous(root, s, input, action);
     if (action === 'sources') return sources(root, s, input);
+    if (action === 'coverage') return coverage(root, s, input);
     if (action === 'audit') return audit(root, s, input);
     if (action === 'context') {
       const ctx = operate(s, action, input);
@@ -384,6 +398,10 @@ function execute(d, action, i) {
       case 'import':
         result = previewImport(root, s, input, writes, newIds);
         break;
+      case 'organize':
+        result = organize(root, s, input, newIds);
+        review = result;
+        break;
       case 'assign':
         result = assign(s, input);
         break;
@@ -399,6 +417,10 @@ function execute(d, action, i) {
       case 'adopt': {
         const row = sourceProposal(root, s, input);
         result = { work: row.work, ...operate(s, 'propose', row) };
+        const item = s.questions.find((q) => q.id === result.question).proposals.find((p) => p.id === result.proposal);
+        const refs = (item.sources ??= []);
+        const ref = { work: input.work, library: input.library, key: input.key, first: input.first, last: input.last };
+        if (!refs.some((r) => digest(r) === digest(ref))) refs.push(ref);
         break;
       }
       case 'note':
@@ -407,6 +429,17 @@ function execute(d, action, i) {
       default:
         if (action === 'resolve') {
           const q = s.questions.find((q) => q.id === input.question && q.work === input.work);
+          const selection = q?.proposals.find((p) => p.id === input.proposal);
+          if (input.choice !== 'keep' && selection?.sources) {
+            const scopes = input.works ?? [input.work];
+            if (!Array.isArray(scopes)) throw Error('Expected a list of work scopes.');
+            for (const ref of selection.sources)
+              for (const target of scopes) {
+                const source = sourceProposal(root, s, { ...ref, target });
+                if (source.text.normalize('NFC').replace(/\r\n?/g, '\n').trim() !== selection.text)
+                  throw Error('Source text changed. Create a fresh review.');
+              }
+          }
           review = {
             decision: q,
             choice: input.choice,
@@ -459,7 +492,7 @@ export function command(home, action, input) {
   if (['start', 'restore'].includes(action) && (input.by !== undefined || input.generation !== undefined))
     throw Error('Local owner required.');
   if (
-    ['context', 'health', 'questions', 'status', 'sources', 'audit'].includes(action) ||
+    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage'].includes(action) ||
     (controlled.includes(action) && !input.confirm)
   )
     return execute(d, action, input);

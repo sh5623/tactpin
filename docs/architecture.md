@@ -7,13 +7,14 @@ The package starts at [src/tactpin.mjs](../src/tactpin.mjs). A skill and a stdio
 | engine | Route work, validate grants, preview owner actions, claim notifications, observe trusted metrics |
 | vault | Install an explicit list of modules, bind the local device, protect file changes under one writer lock |
 | pages | Generate Start, decisions and checks without overwriting changed views. Keep editable work notes by work_id |
+| coverage | Owner-reviewed placement, cross-references, per-warning evidence, held ranges and change detection. Schema 7 prevents older clients from interpreting reviewed pages without their restrictions. |
 | transfer, library | Scan Markdown, retain source digests, present review issues, publish passages, compare and restore |
 | connectors | One generation per registration, scoped skills and hook delivery, reversible removal |
 | queue | Approved existing-bot script for explicit question mirroring and untrusted replies. No automatic closing or external delivery |
 | loop | Group proposals, scope decisions, bind handoffs, evaluate output, revisit affected drafts, compute health |
 | stdio | MCP initialization and connection-scoped tools, no owner actions |
 
-The folder contains editable work notes, optional sources, generated pages and a private portable ledger in `.tactpin/state.json`. It records decisions and previous revisions, proposals, exceptions, task checks and feedback. Worker output retention is opt-in per task. Protect all copies as personal data. The ledger is limited to 128 MiB. The hidden device directory `~/.local/share/tactpin/personal/` contains the registered location, expected ledger digest, connector details and trusted observation sources. A restored folder requires new connections. The installed code lives under `~/.local/share/tactpin/releases/0.6.0/`.
+The folder contains editable work notes, optional sources, generated pages and a private portable ledger in `.tactpin/state.json`. It records decisions and previous revisions, proposals, exceptions, task checks and feedback. Worker output retention is opt-in per task. Protect all copies as personal data. The ledger is limited to 128 MiB. The hidden device directory `~/.local/share/tactpin/personal/` contains the registered location, expected ledger digest, connector details and trusted observation sources. A restored folder requires new connections. The installed code lives under `~/.local/share/tactpin/releases/0.6.1/`.
 
 The lock serializes writes on this device. A failed update rolls back completed writes when the original files can be identified. If the process stops between replacing the ledger and the device registration, reads fail closed on hash mismatch. Restore from a reviewed private backup. This is local consistency checking, not isolation from processes acting as the owner. No live multi-device merge is supported.
 
