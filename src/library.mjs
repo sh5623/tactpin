@@ -4,7 +4,8 @@ import { realpathSync } from 'node:fs';
 import { loadState } from './records.mjs';
 import { scanLibrary, transferPlan } from './transfer.mjs';
 import { labels, workBy, addWork } from './pages.mjs';
-import { digest, inside, read, sha } from './vault.mjs';
+import { digest, inside, read, sha, stat } from './vault.mjs';
+import { suspendSources } from './loop.mjs';
 import { overlaps, validId, checkPreference } from './projects.mjs';
 
 function library(state, id, work, shared = false) {
@@ -20,15 +21,19 @@ function checked(root, f) {
   if (sha(body) !== f.hash) throw Error('A source changed. Review the original and import a new edition.');
   return body;
 }
+function scanOriginal(root, from, format) {
+  if (typeof from !== 'string' || resolve(from) !== from || realpathSync(from) !== from || overlaps(from, root))
+    throw Error('Choose a separate, absolute source directory.');
+  const scan = scanLibrary(from, format),
+    plan = transferPlan(scan);
+  return { scan, plan };
+}
 export function previewImport(root, state, input, writes, newIds) {
   const w = workBy(state, input.work),
     id = input.library;
   if (!validId(id) || state.libraries.some((r) => r.id === id)) throw Error('Choose an unused library ID.');
-  const from = input.from;
-  if (typeof from !== 'string' || resolve(from) !== from || realpathSync(from) !== from || overlaps(from, root))
-    throw Error('Choose a separate, absolute source directory.');
-  const scan = scanLibrary(from, input.format ?? 'auto'),
-    plan = transferPlan(scan);
+  const { scan, plan } = scanOriginal(root, input.from, input.format ?? 'auto');
+  if (!scan.files.length) throw Error('No portable Markdown pages found.');
   const map = input.map ?? {};
   if (typeof map !== 'object' || Array.isArray(map)) throw Error('Use a map of source areas to work definitions.');
   const targets = [];
@@ -41,11 +46,23 @@ export function previewImport(root, state, input, writes, newIds) {
     const { note, title } = workBy(state, dest.id);
     targets.push({ area, work: dest.id, title, note });
   }
-  const dir = join(labels(state).refs, id);
+  const ref = stageEdition(root, state, writes, { w, id, targets, scan, plan });
+  state.libraries.push(ref);
+  return { plan, library: id, work: w.id, targets, index: ref.index, files: ref.files.length, fingerprint: ref.seen, approved: 0 };
+}
+
+// Each edition is self-contained. Relative Markdown links continue to point at
+// that edition, including when a later one removes or renames a page.
+function stageEdition(root, state, writes, { w, id, targets, scan, plan, previous }) {
+  const edition = previous ? (previous.edition ?? 1) + 1 : 1;
+  const dir = join(labels(state).refs, edition === 1 ? id : id + '.v' + edition);
+  if (stat(inside(root, dir))) throw Error('Existing archive directory. Inspect the destination before continuing.');
+  const keys = new Map(previous?.files.map((f) => [f.path, f.key]));
+  let serial = previous?.serial ?? keys.size;
   const names = new Set();
-  const files = scan.files.map((f, n) => {
+  const files = scan.files.map((f) => {
     const filename = basename(f.path);
-    const key = String(n + 1).padStart(4, '0');
+    const key = keys.get(f.path) ?? String(++serial).padStart(4, '0');
     // Keep relative paths in the private archive so its original links work offline.
     // Host instruction filenames are inert here. Never activate them as nested skills.
     const reserved = /^(?:agents(?:\.override)?|claude(?:\.local)?|skill|soul|memory|_index)\.md$/i.test(filename);
@@ -71,11 +88,12 @@ export function previewImport(root, state, input, writes, newIds) {
       bytes: f.bytes,
     };
   });
-  if (!files.length) throw Error('No portable Markdown pages found.');
   const index = join(dir, '_index.md');
   const ref = {
     work: w.id,
     id,
+    edition,
+    serial,
     index,
     targets,
     format: scan.format,
@@ -114,8 +132,122 @@ export function previewImport(root, state, input, writes, newIds) {
   ].join('\n');
   ref.indexHash = sha(indexBody);
   writes.push({ key: index, body: indexBody, old: null });
-  state.libraries.push(ref);
-  return { plan, library: id, work: w.id, targets, index, files: files.length, fingerprint: ref.seen, approved: 0 };
+  return ref;
+}
+
+function checkEdition(root, ref) {
+  const body = read(inside(root, ref.index));
+  if (ref.indexHash && sha(body) !== ref.indexHash)
+    throw Error('The previous source index changed. Check the archive before continuing.');
+  for (const f of ref.files) checked(root, f);
+}
+
+export function sourcedProposals(state, id, keys) {
+  const touched = new Set();
+  for (const question of state.questions) {
+    for (const p of question.proposals) {
+      // Older proposals carried only a source label. Identical proposals may
+      // also have been made independently by multiple people or tools.
+      const labels = [p.source, ...(p.origins ?? []).map((o) => o.source)];
+      if (p.sources?.some((r) => r.library === id && keys.has(r.key)) ||
+          labels.some((label) => {
+            const match = /^([^/]+)\/(\d+)@[a-f0-9]{12}#\d+-\d+$/.exec(label);
+            return match && match[1] === id && keys.has(match[2]);
+          })) touched.add(p.id);
+    }
+  }
+  return touched;
+}
+
+// Stable keys follow relative paths. A source change can invalidate another
+// page even when that page's own bytes did not change (corroboration or holds).
+function compareEdition(ref, scan) {
+  const old = new Map(ref.files.map((f) => [f.path, f]));
+  const current = new Map(scan.files.map((f) => [f.path, f.hash]));
+  const removed = ref.files.filter((f) => !current.has(f.path)).map((f) => f.path);
+  const added = [], changed = [], affected = [];
+  for (const [path, hash] of current) {
+    if (!old.has(path)) added.push(path);
+    else if (old.get(path).hash !== hash) changed.push(path);
+  }
+  const dependents = new Map();
+  for (const f of ref.files) {
+    for (const row of [...(f.reviews ?? []), ...(f.holds ?? [])]) {
+      if (!row.evidence) continue;
+      const path = row.evidence.path;
+      if (!dependents.has(path)) dependents.set(path, []);
+      dependents.get(path).push(f.path);
+    }
+  }
+  const dirty = new Set([...removed, ...changed]);
+  for (const path of dirty) {
+    for (const other of dependents.get(path) ?? []) {
+      if (dirty.has(other)) continue;
+      dirty.add(other);
+      affected.push(other);
+    }
+  }
+  return { added, changed, removed, affected };
+}
+
+export function previewUpdate(root, state, input, writes) {
+  const ref = library(state, input.library, input.work);
+  if (input.map !== undefined || (input.format !== undefined && input.format !== ref.format))
+    throw Error('Keep the imported format for updates. Review assignments through organize.');
+  checkEdition(root, ref);
+  const { scan, plan } = scanOriginal(root, input.from, ref.format);
+  const diff = compareEdition(ref, scan);
+  const result = {
+    work: ref.work, library: ref.id, edition: ref.edition ?? 1, index: ref.index,
+    ...diff, plan, approved: 0,
+  };
+  if (!diff.added.length && !diff.changed.length && !diff.removed.length)
+    return { ...result, unchanged: true };
+
+  const pending = new Set([...diff.added, ...diff.changed, ...diff.affected]);
+  const invalid = new Set([...pending, ...diff.removed]);
+  const old = new Map(ref.files.map((f) => [f.path, f]));
+  const keys = new Set(ref.files.filter((f) => invalid.has(f.path)).map((f) => f.key));
+  const changedGrants = (g) => g.library === ref.id && keys.has(g.key);
+  const grants = state.grants.filter(changedGrants).map((g) => {
+    const f = ref.files.find((f) => f.key === g.key);
+    return { ...g, path: f.path, ...readGrant(checked(root, f), f, g) };
+  });
+  const next = stageEdition(root, state, writes, {
+    w: workBy(state, ref.work), id: ref.id, targets: ref.targets, scan, plan, previous: ref,
+  });
+  for (const f of next.files) {
+    const previous = old.get(f.path);
+    if (!pending.has(f.path)) {
+      const { page, area, review } = f;
+      Object.assign(f, previous, { page, area, review });
+    } else {
+      // Preserve prior placement as a hint only. Line numbers, holds and
+      // evidence are tied to the old digest and must be reviewed afresh.
+      Object.assign(f, {
+        target: previous?.target ?? f.target, related: previous?.related ?? [],
+        mode: 'candidate', pendingReview: true, reviewedEdition: next.edition,
+        reason: state.lang === 'ko' ? '새 판 검토 대기' : 'Review this edition before sharing.',
+        reviews: [], holds: [],
+      });
+      const priorHolds = [
+        ...(previous?.priorHolds ?? []), ...(previous?.holds ?? []),
+        ...(previous?.reviews ?? []).filter((r) => r.action === 'hold'),
+      ];
+      if (priorHolds.length) f.priorHolds = priorHolds;
+    }
+  }
+  state.grants = state.grants.filter((g) => !changedGrants(g));
+  const suspended = { grants, ...suspendSources(state, sourcedProposals(state, ref.id, keys)) };
+  const { editions = [], ...snapshot } = ref;
+  next.editions = [...editions, snapshot];
+  next.organized = ref.organized;
+  state.libraries[state.libraries.indexOf(ref)] = next;
+  return {
+    ...result, previousIndex: ref.index, index: next.index, edition: next.edition, suspended,
+    pending: next.files.filter((f) => f.pendingReview)
+      .map(({ key, path, hash, priorHolds = [] }) => ({ key, path, hash, priorHolds })),
+  };
 }
 
 export function audit(root, state, input) {
@@ -190,7 +322,7 @@ export function audit(root, state, input) {
   }
   let comparison;
   if (input.from) {
-    const scan = scanLibrary(input.from, input.format ?? 'auto');
+    const scan = scanLibrary(input.from, input.format ?? ref.format);
     const map = new Map(scan.files.map((f) => [f.path, f.hash]));
     const changed = ref.files.filter((f) => map.get(f.path) !== f.hash);
     const prior = new Set(ref.files.map((f) => f.path));
@@ -248,7 +380,8 @@ export function sources(root, state, input) {
     const grant = state.grants.find((g) => g.library === ref.id && g.key === f.key && g.work === input.work);
     if (input.by && !grant) continue;
     const body = checked(root, f);
-    const text = input.by ? grantText(body, f, grant) : body;
+    const approved = input.by ? readGrant(body, f, grant) : null;
+    const text = approved ? approved.text : body;
     const lines = text.split('\n');
     const line = query ? lines.findIndex((s) => s.normalize().toLowerCase().includes(query)) : -1;
     if (query && line === -1 && (input.by || !f.path.normalize().toLowerCase().includes(query))) continue;
@@ -259,6 +392,7 @@ export function sources(root, state, input) {
         : { path: f.path, kind: f.kind, area: f.area, target: f.target, related: f.related ?? [], mode: f.mode }),
       approved: !!grant,
       ...(input.key ? { text } : line >= 0 ? { line: line + 1, excerpt: lines[line].slice(0, 280) } : {}),
+      ...(input.key && approved?.passages.length > 1 ? { passages: approved.passages } : {}),
     });
   }
   return { library: ref.id, pages: selected };
@@ -275,6 +409,7 @@ const machine = (line) =>
   /(?:^|[^\w./*-])(?:\/(?:Users|home)\/(?!me(?:\/|$))[^/\s\x60]+\/|[A-Z]:\\Users\\)/i.test(line);
 
 function reviewedExcerpt(body, f, input, target) {
+  if (f.pendingReview || f.priorHolds?.length) throw Error('Review this edition before approving a passage.');
   if (!f.mode) return excerpt(body, input);
   if (['archive', 'private', 'candidate', 'case'].includes(f.mode)) throw Error('This page is for local review only.');
   if (![f.target, ...f.related].includes(target)) throw Error('Choose one of the reviewed work scopes.');
@@ -296,32 +431,95 @@ function reviewedExcerpt(body, f, input, target) {
   return text;
 }
 
-function grantText(body, f, grant) {
-  const text = reviewedExcerpt(body, f, grant, grant.work);
-  if (sha(text) !== grant.hash) throw Error('Reference scope or text changed. Review the grant.');
-  return text;
+// Preserve the exact boundaries of every selection. Never turn separated
+// passages into a single wider interval that could expose unapproved lines.
+function renderRanges(body, f, work, ranges) {
+  if (!Array.isArray(ranges) || !ranges.length) throw Error('Missing approved line ranges.');
+  let end = 0;
+  const passages = ranges.map((range) => {
+    if (!Number.isInteger(range.first) || !Number.isInteger(range.last) || range.first <= end)
+      throw Error('Choose distinct, non-overlapping passages. Use replace to change the selection.');
+    const text = reviewedExcerpt(body, f, range, work);
+    if (!text.trim()) throw Error('Empty reference.');
+    checkPreference(text);
+    end = range.last;
+    return text;
+  });
+  const hash = digest([f.hash, f.reviewedEdition ?? 1, ranges, passages]);
+  return { passages, text: passages.join('\n\n…\n\n'), hash };
 }
+
+function readGrant(body, f, grant) {
+  if (!Object.hasOwn(grant, 'ranges')) {
+    // Restore a single-passage grant from a previous release.
+    const text = reviewedExcerpt(body, f, grant, grant.work);
+    if (sha(text) !== grant.hash) throw Error('Reference scope or text changed. Review the grant.');
+    const range = { first: grant.first ?? 1, last: grant.last ?? body.split('\n').length };
+    return { ranges: [range], text, passages: [text] };
+  }
+  const rendered = renderRanges(body, f, grant.work, grant.ranges);
+  if (Object.hasOwn(grant, 'first') || Object.hasOwn(grant, 'last') || rendered.hash !== grant.hash)
+    throw Error('Reference scope or text changed. Review the grant.');
+  return { ranges: grant.ranges, ...rendered };
+}
+
 export function restoreGrants(root, state) {
+  for (const ref of state.libraries) {
+    for (const prior of ref.editions ?? []) checkEdition(root, prior);
+  }
+  const seen = new Set();
   return state.grants.map((g) => {
     const f = state.libraries.find((l) => l.id === g.library)?.files.find((row) => row.key === g.key);
-    if (!f) throw Error('Restore has a dangling reference.');
+    const id = digest([g.library, g.key, g.work]);
+    if (!f || seen.has(id)) throw Error('Restore has a dangling or duplicate reference.');
+    seen.add(id);
     workBy(state, g.work);
-    return { ...g, text: grantText(checked(root, f), f, g) };
+    return { ...g, ...readGrant(checked(root, f), f, g) };
   });
 }
+
 export function publish(root, state, input) {
   const ref = library(state, input.library, input.work);
   const f = ref.files.find((p) => p.key === input.key);
   if (!f) throw Error('Unknown source.');
   const key = { library: ref.id, key: f.key, work: workBy(state, input.target ?? f.target ?? input.work).id };
-  const prior = state.grants.find((g) => g.library === key.library && g.key === key.key && g.work === key.work);
-  state.grants = state.grants.filter((g) => !(g.library === key.library && g.key === key.key && g.work === key.work));
-  if (input.revoke === true) return { ...key, revoked: true };
-  const text = reviewedExcerpt(checked(root, f), f, input, key.work);
-  if (!text.trim()) throw Error('Empty reference.');
-  checkPreference(text);
-  state.grants.push({ ...key, first: input.first, last: input.last, hash: sha(text) });
-  return { ...key, text, replaces: prior ?? null, scope: 'reference-only' };
+  const pos = state.grants.findIndex((g) => g.library === key.library && g.key === key.key && g.work === key.work);
+  const prior = state.grants[pos];
+  const { first, last, revoke = false, replace = false } = input;
+  if (typeof revoke !== 'boolean' || typeof replace !== 'boolean' || (revoke && replace))
+    throw Error('Choose either revoke or replace.');
+  if (revoke && first === undefined && last === undefined) {
+    if (prior) state.grants.splice(pos, 1);
+    return { ...key, revoked: true, removed: prior ?? null, ranges: [], text: '' };
+  }
+  if (!Number.isInteger(first) || !Number.isInteger(last)) throw Error('Select first and last line.');
+  const body = checked(root, f);
+  const previous = prior ? readGrant(body, f, prior) : null;
+  const ranges = replace || !previous ? [] : [...previous.ranges];
+  const index = ranges.findIndex((r) => r.first === first && r.last === last);
+  if (revoke) {
+    if (index < 0) throw Error('Choose the exact approved range to revoke.');
+    ranges.splice(index, 1);
+    if (!ranges.length) {
+      state.grants.splice(pos, 1);
+      return { ...key, revoked: true, removed: prior, ranges: [], text: '' };
+    }
+  } else if (index < 0) {
+    ranges.push({ first, last });
+    ranges.sort((a, b) => a.first - b.first);
+  }
+  const rendered = renderRanges(body, f, key.work, ranges);
+  const grant = { ...key, ranges, hash: rendered.hash };
+  if (!prior) state.grants.push(grant);
+  else state.grants[pos] = grant;
+  return {
+    ...key,
+    ...rendered,
+    ranges,
+    replaces: replace ? prior ?? null : null,
+    ...(revoke ? { revoked: true, removed: { first, last } } : {}),
+    scope: 'reference-only',
+  };
 }
 export function noteProposal(root, state, input) {
   const w = workBy(state, input.work);

@@ -1,3 +1,5 @@
+import { capture, weekly, triage } from './inbox.mjs';
+import { prepareUpgrade } from './upgrade.mjs';
 import { configureQueue, syncQueue } from './queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
@@ -26,6 +28,7 @@ import {
   sourceProposal,
   noteProposal,
   previewImport,
+  previewUpdate,
   publish,
   sources,
 } from './library.mjs';
@@ -41,6 +44,7 @@ const rights = {
   delegate: 'delegate',
   verify: 'verify',
   propose: 'propose',
+  capture: 'propose',
   questions: 'notify',
   claim: 'notify',
   sync: 'notify',
@@ -55,6 +59,8 @@ const controlled = [
   'route',
   'release',
   'import',
+  'update',
+  'triage',
   'legacy',
   'assign',
   'organize',
@@ -99,6 +105,10 @@ function link(d, root, s, i, remove = false) {
       throw Error('Use a unique ID, host, known works and supported roles.');
     const mode = i.mode ?? 'agent',
       delivery = i.delivery ?? (mode === 'agent' ? 'manual' : 'skill');
+    if (delivery !== 'skill' && (i.description !== undefined || i.invocation !== undefined))
+      throw Error('Description and invocation apply only to skill delivery.');
+    if (delivery !== 'hook' && [i.projectWorks, i.linkedWorktrees, i.pluginRoots].some(v => v !== undefined))
+      throw Error('Use a hook for project routing options.');
     c = {
       id: i.id,
       host: i.host,
@@ -109,6 +119,11 @@ function link(d, root, s, i, remove = false) {
       generation: digest([s.id, s.sequence, i.id, d.home]),
       path: i.path,
       projects: i.projects,
+      projectWorks: i.projectWorks,
+      linkedWorktrees: i.linkedWorktrees,
+      pluginRoots: i.pluginRoots,
+      description: i.description,
+      invocation: i.invocation,
     };
   }
   const plan = planLink({ ...d, root, state: s, input: c, remove });
@@ -262,7 +277,9 @@ function execute(d, action, i) {
       const lang = input.lang ?? 'en';
       if (!['ko', 'en'].includes(lang)) throw Error('Use ko or en.');
       s = {
-        schema: 7,
+        schema: 8,
+        layout: 'english',
+        memos: [],
         id: digest([root, lang, input.work, d.home]),
         lang,
         sequence: 0,
@@ -307,6 +324,7 @@ function execute(d, action, i) {
         sequence: s.sequence,
       };
     }
+    if (action === 'weekly') return weekly(root, s, input);
     if (action === 'history') return previous(root, s, input, action);
     if (action === 'sources') return sources(root, s, input);
     if (action === 'coverage') return coverage(root, s, input);
@@ -317,7 +335,7 @@ function execute(d, action, i) {
         ...ctx,
         references: s.grants
           .filter((g) => g.work === input.work)
-          .map((g) => ({ library: g.library, key: g.key, hash: g.hash })),
+          .map((g) => ({ library: g.library, key: g.key, hash: g.hash, passages: g.ranges?.length ?? 1 })),
       };
     }
     if (action === 'questions') {
@@ -394,6 +412,17 @@ function execute(d, action, i) {
       case 'trust':
       case 'observe':
         result = observation(s, action, input);
+        break;
+      case 'capture':
+        result = capture(root, s, input, writes);
+        break;
+      case 'triage':
+        result = triage(root, s, input);
+        review = result.review;
+        break;
+      case 'update':
+        result = previewUpdate(root, s, input, writes);
+        review = result;
         break;
       case 'import':
         result = previewImport(root, s, input, writes, newIds);
@@ -489,10 +518,13 @@ function execute(d, action, i) {
 export function command(home, action, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected one JSON object.');
   const d = disk(home);
-  if (['start', 'restore'].includes(action) && (input.by !== undefined || input.generation !== undefined))
+  if (['start', 'restore', 'upgrade'].includes(action) && (input.by !== undefined || input.generation !== undefined))
     throw Error('Local owner required.');
+  if (action === 'upgrade') return input.confirm
+    ? locked(d, () => prepareUpgrade(d, input))
+    : prepareUpgrade(d, input);
   if (
-    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage'].includes(action) ||
+    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage', 'weekly'].includes(action) ||
     (controlled.includes(action) && !input.confirm)
   )
     return execute(d, action, input);
@@ -510,9 +542,13 @@ export function hook(home, id, generation, event) {
   const ctx = command(home, 'context', { by: id, generation, work });
   const header = 'Tactpin · ' + work + ' · ' + ctx.revision + '\nLocal guidance never grants action permissions.\n';
   const text = header + ctx.text;
-  const additionalContext =
-    Buffer.byteLength(text) <= 3000
-      ? text
-      : header + 'Use the registered Tactpin context command for the complete work instructions.';
+  // Never trade away approved instructions to make room for optional pointers.
+  // The index contains scoped identifiers only. No names, raw paths or draft text.
+  const keys = ctx.references.map(r => r.library + '/' + r.key).join(', ');
+  const hint = keys ? '\nTactpin sources · ' + keys : '';
+  const additionalContext = Buffer.byteLength(text + hint) <= 3000 ? text + hint :
+    Buffer.byteLength(text) <= 3000 ? text :
+    header + 'Read the full guidance before working. Fetch Tactpin context for work "' + work +
+      '" via your registered connection. If unavailable, ask for the current brief.';
   return { hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } };
 }

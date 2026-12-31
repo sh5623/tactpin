@@ -173,7 +173,7 @@ function legacyHook(command, opts, entry) {
     ' hook --agent ' + opts.agent + ' 2>/dev/null || :; fi'
 }
 
-export function planAdapter({ agent, script, home, env = {}, remove = false, localRoot, allowLegacy = false }) {
+export function planAdapter({ agent, script, home, env = {}, remove = false, localRoot, allowLegacy = false, original }) {
   const local = localRoot !== undefined
   if (local && agent !== 'claude') throw new Error('Project-local hooks require Claude Code')
   const profile = profilePath(agent, home, env)
@@ -227,7 +227,10 @@ export function planAdapter({ agent, script, home, env = {}, remove = false, loc
     if (Object.keys(data.hooks).length === 0) delete data.hooks
   }
   const change = status === 'add' || status === 'remove'
-  const after = change ? Buffer.from(JSON.stringify(data, null, 2) + '\n') : before
+  // Only use a verified private backup to recover formatting when its content
+  // is the exact logical result of removing this hook. Keep later edits.
+  const after = !change ? before : status === 'remove' && original &&
+    isDeepStrictEqual(parse(file, original), data) ? original : Buffer.from(JSON.stringify(data, null, 2) + '\n')
   function apply() {
     const current = snapshot(file)
     if (isDeepStrictEqual(current, after)) return { changed: false, backup: null }

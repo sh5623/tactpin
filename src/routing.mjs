@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { adapterCommand } from './adapter.mjs';
 import { name, version } from './identity.mjs';
@@ -10,18 +10,18 @@ const collision = 'Another startup hook may deliver project context';
 const invalid = () => { throw Error(unsafe); };
 
 // Inspect declarations only. Never evaluate a hook, matcher or plugin script.
-function read(file) {
+function read(file, boundary) {
   const parents = [];
   for (let p = dirname(file); p !== dirname(p); p = dirname(p)) parents.push(p);
   for (const p of parents.reverse()) {
     if (process.platform === 'darwin' && (p === '/var' || p === '/tmp')) continue;
     const info = lstatSync(p, { throwIfNoEntry: false });
     if (!info) return null;
-    if (!info.isDirectory()) invalid();
+    if (!info.isDirectory() || (boundary && (p === boundary || p.startsWith(boundary + sep)) && !owned(info))) invalid();
   }
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (!info) return null;
-  if (!info.isFile() || info.nlink !== 1 || info.size > 2 * 1024 * 1024) invalid();
+  if ((boundary && !owned(info)) || !info.isFile() || info.nlink !== 1 || info.size > 2 * 1024 * 1024) invalid();
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const opened = fstatSync(fd);
@@ -30,8 +30,8 @@ function read(file) {
   } finally { closeSync(fd); }
 }
 
-function json(file) {
-  const raw = read(file);
+function json(file, boundary) {
+  const raw = read(file, boundary);
   if (raw === null) return null;
   const data = JSON.parse(raw);
   const keys = text => [...text.matchAll(/"(?:[^"\\]|\\.)*"\s*(:?)/g)].filter(m => m[1]).length;
@@ -74,27 +74,70 @@ function hasConflict(hooks, events, own, markStale) {
   return conflict;
 }
 
-// The local 0.6 marketplace ships a skill without a context hook. Check the
+// A shared cache is an explicit choice. Only the single 'plugins' component
+// may be an alias to a reviewed root. Resolve it before reading metadata so
+// nested links cannot escape the cache, even via another profile's index row.
+const owned = info => info.uid === process.getuid() && !(info.mode & 0o022);
+function pluginStorage(base, roots) {
+  const shared = roots.length > 0;
+  for (const path of roots) {
+    if (!absolute(path) || path === sep || realpathSync(path) !== path) invalid();
+    const info = lstatSync(path);
+    if (!info.isDirectory() || !owned(info)) invalid();
+  }
+  function alias(path) {
+    if (!shared) return path;
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info?.isSymbolicLink()) return path;
+    const parent = dirname(path);
+    if (info.uid !== process.getuid() || realpathSync(parent) !== parent || !owned(lstatSync(parent))) invalid();
+    const destination = resolve(parent, readlinkSync(path));
+    if (!roots.includes(destination) || realpathSync(path) !== destination) invalid();
+    return destination;
+  }
+  const folder = alias(join(base, 'plugins'));
+  const stores = [folder, ...roots];
+  function location(dir) {
+    if (!absolute(dir)) invalid();
+    let store = stores.find(p => dir.startsWith(p + sep));
+    if (!store && shared) {
+      for (let p = dirname(dir); p !== dirname(p); p = dirname(p)) {
+        if (basename(p) !== 'plugins') continue;
+        const target = alias(p);
+        if (target === p) continue;
+        store = target;
+        dir = join(store, dir.slice(p.length + 1));
+        break;
+      }
+    }
+    if (!store) invalid();
+    return { dir, boundary: shared ? store : undefined };
+  }
+  return { folder, location, boundary: shared ? folder : undefined };
+}
+
+// The local marketplace ships a skill without a context hook. Check the
 // installed manifest and conventional hook paths before allowing coexistence.
-function onlySkill(base, agent, release, key) {
+function onlySkill(base, agent, release, key, storage, active) {
   if (!release || key !== 'tactpin@tactpin-local') return false;
-  const folder = join(base, 'plugins', 'cache', 'tactpin-local', 'tactpin', release);
-  const manifest = json(join(folder, '.' + agent + '-plugin', 'plugin.json'));
+  const folder = join(storage?.folder ?? join(base, 'plugins'), 'cache', 'tactpin-local', 'tactpin', release);
+  const boundary = storage?.boundary;
+  const manifest = json(join(folder, '.' + agent + '-plugin', 'plugin.json'), boundary);
   if (!manifest || manifest.name !== 'tactpin' || manifest.version !== release ||
-      Object.hasOwn(manifest, 'hooks') || read(join(folder, 'hooks','hooks.json')) !== null ||
-      !read(join(folder,'skills','tactpin','SKILL.md'))) return false;
+      Object.hasOwn(manifest, 'hooks') || read(join(folder, 'hooks','hooks.json'), boundary) !== null ||
+      !read(join(folder,'skills','tactpin','SKILL.md'), boundary)) return false;
   if (agent === 'claude') {
-    const active = json(join(base, 'plugins', 'installed_plugins.json'))?.plugins?.[key];
-    return Array.isArray(active) && active.length > 0 && active.every(row => row.installPath === folder);
+    return Array.isArray(active) && active.length > 0 && active.every(row => storage.location(row.installPath).dir === folder);
   }
   return true;
 }
 
-function pluginConflict(base, active, root, scan, skillRelease) {
-  if (!active.length) return false;
-  let conflict = active.some(key => knownPlugin(key) && !onlySkill(base, 'claude', skillRelease, key));
-  const folder = join(base, 'plugins');
-  const index = json(join(folder, 'installed_plugins.json'));
+function pluginConflict(base, active, root, scan, skillRelease, roots = []) {
+  if (!active.length && !roots.length) return false;
+  const storage = pluginStorage(base, roots);
+  const index = json(join(storage.folder, 'installed_plugins.json'), storage.boundary);
+  let conflict = active.some(key => knownPlugin(key) &&
+    !onlySkill(base, 'claude', skillRelease, key, storage, index?.plugins?.[key]));
   if (!index) return conflict;
   if (!object(index.plugins)) invalid();
   const visited = new Set();
@@ -104,12 +147,11 @@ function pluginConflict(base, active, root, scan, skillRelease) {
     for (const row of Array.isArray(installations) ? installations : [installations]) {
       if (!object(row)) invalid();
       if (row.projectPath && row.projectPath !== root) continue;
-      const dir = row.installPath;
-      if (!absolute(dir) || !dir.startsWith(folder + sep)) invalid();
+      const { dir, boundary } = storage.location(row.installPath);
       if (visited.has(dir)) continue;
       visited.add(dir);
       if (visited.size > 128) invalid();
-      const manifest = json(join(dir, '.claude-plugin', 'plugin.json'));
+      const manifest = json(join(dir, '.claude-plugin', 'plugin.json'), boundary);
       const custom = manifest?.hooks;
       const refs = custom === undefined ? [] : Array.isArray(custom) ? custom : [custom];
       if (refs.length > 32) invalid();
@@ -118,7 +160,7 @@ function pluginConflict(base, active, root, scan, skillRelease) {
         if (typeof ref === 'string') {
           const file = resolve(dir, ref);
           if (!file.startsWith(dir + sep) || !file.endsWith('.json')) invalid();
-          data = json(file);
+          data = json(file, boundary);
           if (data === null && ref === 'hooks/hooks.json') continue;
         }
         if (!object(data)) invalid();
@@ -154,7 +196,9 @@ function inlineConflict(file, markStale, skillRelease) {
   return conflict;
 }
 
-export function inspectRouting({ home, root, profile, agent, script, local = false, callerProfile, skillRelease }) {
+export function inspectRouting({
+  home, root, profile, agent, script, local = false, callerProfile, skillRelease, pluginRoots = [], cwd = root,
+}) {
   const conflicts = [];
   let staleTactpin = false;
   const markStale = () => { staleTactpin = true; };
@@ -164,7 +208,11 @@ export function inspectRouting({ home, root, profile, agent, script, local = fal
     } catch { conflicts.push({ source, reason: unsafe }); }
   }
   check('profile selection', () => {
-    if (![home, root, profile].every(absolute) || !['claude', 'codex'].includes(agent)) invalid();
+    if (![home, root, profile, cwd].every(absolute) || !['claude', 'codex'].includes(agent)) invalid();
+    if (cwd !== root && !cwd.startsWith(root + sep)) invalid();
+    const scopes = [root];
+    for (let p = cwd; p !== root; p = dirname(p)) scopes.splice(1, 0, p);
+    if (!Array.isArray(pluginRoots) || pluginRoots.length > 16 || (agent !== 'claude' && pluginRoots.length)) invalid();
     script ??= join(home, '.local', 'share', name, 'releases', version, 'cli.mjs');
     if (!absolute(script) || (agent === 'codex' && local)) invalid();
     const base = dirname(profile);
@@ -186,21 +234,30 @@ export function inspectRouting({ home, root, profile, agent, script, local = fal
     }
     const user = config('profile hooks', profile, !local);
     if (agent === 'claude') {
-      const project = config('project settings', join(root, '.claude', 'settings.json'));
-      const checkout = config('local settings', join(root, '.claude', 'settings.local.json'), local);
-      const active = flags => Object.entries({ ...flags, ...project, ...checkout })
-        .filter(([, on]) => on !== false).map(([key]) => key);
-      check('enabled plugins', () => pluginConflict(base, active(user), root, scan, skillRelease));
+      let caller;
       if (local && callerProfile !== undefined && callerProfile !== profile) {
         if (!absolute(callerProfile) || basename(callerProfile) !== 'settings.json') invalid();
-        const caller = config('caller hooks', callerProfile);
-        check('caller plugins', () => pluginConflict(dirname(callerProfile), active(caller), root, scan));
+        caller = config('caller hooks', callerProfile);
+      }
+      // Keep checkout overrides effective in subdirectories. A provider
+      // disabled for one project can remain active elsewhere in this profile.
+      let overrides = {};
+      for (const dir of scopes) {
+        const project = config('project settings', join(dir, '.claude', 'settings.json'));
+        const checkout = config('local settings', join(dir, '.claude', 'settings.local.json'), local && dir === root);
+        overrides = { ...overrides, ...project, ...checkout };
+        const active = flags => Object.entries({ ...flags, ...overrides })
+          .filter(([, on]) => on !== false).map(([key]) => key);
+        check('enabled plugins', () => pluginConflict(base, active(user), dir, scan, skillRelease, pluginRoots));
+        if (caller) check('caller plugins', () => pluginConflict(dirname(callerProfile), active(caller), dir, scan));
       }
     } else {
-      const project = join(root, '.codex');
-      config('project hooks', join(project, 'hooks.json'));
       check('profile config.toml', () => inlineConflict(join(base, 'config.toml'), markStale, skillRelease));
-      check('project config.toml', () => inlineConflict(join(project, 'config.toml'), markStale));
+      for (const dir of scopes) {
+        const project = join(dir, '.codex');
+        config('project hooks', join(project, 'hooks.json'));
+        check('project config.toml', () => inlineConflict(join(project, 'config.toml'), markStale));
+      }
     }
   });
   const message = conflicts.length

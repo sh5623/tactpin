@@ -41,14 +41,14 @@ test('first run is private, portable, and executes without the checkout', (t) =>
   assert.deepEqual(readdirSync(home), []);
   assert.throws(() => run('start', { ...start, confirm: p.confirm, title: '바뀜' }));
   const { root, runtime, connection } = commit('start', start);
-  assert.equal(readdirSync(root).filter((f) => !f.startsWith('.')).length, 2);
+  assert.deepEqual(readdirSync(root).filter((f) => !f.startsWith('.')).sort(), ['Inbox', 'Start.md', 'Work']);
   const env = { HOME: home, PATH: process.env.PATH };
   const invoke = (file, action, i) =>
     JSON.parse(execFileSync(process.execPath, [file, action], { env, cwd: home, input: JSON.stringify(i) }));
   assert.equal(invoke(runtime, 'status', {}).root, root);
   assert.equal(invoke(source, 'context', auth(connection)).text, '');
-  const moved = join(root, '업무', '새 이름.md');
-  renameSync(join(root, '업무', '주간 보고.md'), moved);
+  const moved = join(root, 'Work', '새 이름.md');
+  renameSync(join(root, 'Work', '주간 보고.md'), moved);
   writeFileSync(moved, '\nA draft correction\n', { flag: 'a' });
   run('refresh');
   const note = readFileSync(moved, 'utf8');
@@ -251,14 +251,14 @@ test('the packaged onboarding skill may coexist with the scoped hook, never a se
   const { folder, home, run, commit } = fixture(t);
   const path = join(home, 'codex'),
     project = join(folder, 'shop');
-  const plug = join(path, 'plugins/cache/tactpin-local/tactpin/0.6.1');
+  const plug = join(path, 'plugins/cache/tactpin-local/tactpin/0.7.0');
   mkdirSync(project);
   mkdirSync(join(plug, '.codex-plugin'), { recursive: true, mode: 0o700 });
   mkdirSync(join(plug, 'skills/tactpin'), { recursive: true, mode: 0o700 });
   writeFileSync(join(path, 'config.toml'), '[plugins."tactpin@tactpin-local"]\nenabled = true\n');
   const request = { ...start, host: 'codex', path, delivery: 'hook', projects: [project] };
   assert.throws(() => run('start', request));
-  writeFileSync(join(plug, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'tactpin', version: '0.6.1' }));
+  writeFileSync(join(plug, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'tactpin', version: '0.7.0' }));
   writeFileSync(join(plug, 'skills/tactpin/SKILL.md'), 'onboarding');
   const { connection } = commit('start', request);
   assert.equal(run('status').connections[0].status, 'installed');

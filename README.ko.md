@@ -4,7 +4,7 @@
 
 Claude Code에 “건수가 적어도 주문 실패부터 보여 줘”라고 한 번 알려 주세요. 다음 주 Codex CLI가 같은 보고를 맡을 때 Tactpin이 승인한 문장을 건네고, 결과에서 순서까지 확인합니다.
 
-[English](README.md) · **[v0.6.1 설치 파일](https://github.com/sh5623/tactpin/releases/tag/v0.6.1)** · [설치 안내](INSTALL.md) · [이전 및 복원](docs/personal.ko.md) · [MIT](LICENSE)
+[English](README.md) · [소개 페이지](https://seungho-apps.vercel.app/tactpin?lang=ko) · **[v0.7.0 설치](INSTALL.md)** · [이전 및 복원](docs/personal.ko.md) · [MIT](LICENSE)
 
 [![이번 주 검색 지연 7건을 먼저 쓴 초안을 고치면 다음 주에는 다른 도구가 주문 실패 2건을 먼저 보고합니다.](brand/handoff-ko.svg)](#설치-없이-체험하기)
 
@@ -13,24 +13,23 @@ Claude Code에 “건수가 적어도 주문 실패부터 보여 줘”라고 �
 아래 문장을 복사해 에이전트에 붙여 넣으세요. 처음에는 Git 프로젝트나 별도 봇 없이 업무 하나로 시작할 수 있습니다.
 
 ```text
-https://github.com/sh5623/tactpin 의 v0.6.1을 받아 INSTALL.md에 따라 Tactpin을 설치해 줘.
+이 로컬 패키지의 Tactpin v0.7.0을 INSTALL.md에 따라 설치해 줘.
 첫 업무는 주간 보고야. 지금 쓰는 에이전트만 연결하고 바뀔 파일과 전달할 내용을 먼저 보여 줘.
 기존 자료는 가져오지 마.
 ```
 
 | 시작 방법 | 무엇을 받나요? |
 |---|---|
-| [스킬 ZIP](https://github.com/sh5623/tactpin/releases/download/v0.6.1/tactpin-skill-v0.6.1.zip) | 압축을 풀고 `tactpin/` 전체를 스킬 폴더에 둡니다. 엔진과 안내가 함께 들어 있습니다. |
-| [플러그인 ZIP](https://github.com/sh5623/tactpin/releases/download/v0.6.1/tactpin-plugin-0.6.1.zip) | Claude Code 또는 Codex CLI에서 압축을 푼 최상위 폴더를 로컬 마켓플레이스로 추가합니다. [설치 명령](INSTALL.md#pick-one-entry-point) |
-| [저장소](https://github.com/sh5623/tactpin/tree/v0.6.1) | 소스를 살펴보고 에이전트와 직접 설정합니다. [체크섬](https://github.com/sh5623/tactpin/releases/download/v0.6.1/SHA256SUMS.txt) |
+| [에이전트 스킬](SKILL.md) | 스킬 ZIP의 `tactpin/` 전체를 사용하세요. 로컬 실행 파일이 포함되어 있습니다. |
+| [플러그인](INSTALL.md#pick-one-entry-point) | 마켓플레이스 ZIP을 풀고 최상위 폴더를 Claude Code나 Codex CLI에 등록하세요. |
+| [이전 안내](docs/personal.ko.md) | 기존 0.6 폴더와 별개인 새 경로에서 먼저 확인하세요. |
 
 ## 설치 없이 체험하기
 
 Node.js 20 이상과 macOS 또는 Linux에서 실행하세요.
 
 ```sh
-git clone --depth 1 --branch v0.6.1 https://github.com/sh5623/tactpin.git
-cd tactpin
+# 압축을 푼 패키지 루트에서 실행하세요.
 node src/tactpin.mjs try
 ```
 
@@ -47,9 +46,13 @@ node src/tactpin.mjs try
 ```text
 ~/Tactpin/
 ├── Start.md
-└── 업무/
+├── Inbox/
+│   └── README.md
+└── Work/
     └── 주간 보고.md
 ```
+
+폴더 이름은 한국어 환경에서도 영어로 유지합니다. 새 메모는 `Inbox/`에 모으고 [주간 검토](docs/inbox.md)에서 필요한 내용만 지침으로 제안하세요. 가져온 자료는 `Sources/`, 검토 내역은 `Records/`, 공통 기준은 `Shared/`에 생깁니다.
 
 **Obsidian이나 Orca에서 폴더를 여세요.** 직접 작성한 노트, 읽기 자료와 승인한 지침은 별도로 관리합니다. 업무가 늘면 공통 기준, 자료와 검진 기록이 생깁니다. 백업할 때는 숨겨진 `.tactpin`까지 포함하세요.
 

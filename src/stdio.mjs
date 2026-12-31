@@ -33,6 +33,7 @@ const tools = [
   tool('ack', 'Record receipt of the current work revision.', ['revision']),
   tool('sources', 'Retrieve a reviewed reference passage advertised by context.', ['library','key']),
   tool('health', 'Read review and verification metrics for one registered work ID.'),
+  tool('capture', 'Save a private work memo for later review without changing guidance.', ['text'], { topic: field, source: field }),
 ];
 
 function valid(schema, args) {

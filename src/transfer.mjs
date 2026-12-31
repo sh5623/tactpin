@@ -60,7 +60,7 @@ const secretRules = [
     match => mixed(match[1]) && (match[1].length >= 32 || (/[A-Z]/.test(match[1]) && /[a-z]/.test(match[1])))],
 ];
 
-function secretsIn(lines) {
+export function secretsIn(lines) {
   const found = [];
   for (let n = 0; n < lines.length && found.length < perType; n++) {
     if (lines[n].length < 16) continue;

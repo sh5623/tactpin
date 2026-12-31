@@ -56,7 +56,7 @@ test('two bots on the same host have independent lifecycles and scoped, executab
       assert.equal(payload.by, opts.input.id);
       return action;
     });
-    assert.deepEqual(actions, ['context', 'ack', 'sources', 'health', 'delegate', 'verify', 'propose', 'questions', 'claim', 'delivered']);
+    assert.deepEqual(actions, ['context', 'ack', 'sources', 'health', 'delegate', 'verify', 'propose', 'capture', 'questions', 'claim', 'delivered']);
     assert.equal(linkStatus(opts), 'installed');
     return file;
   });

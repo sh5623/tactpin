@@ -40,9 +40,17 @@ history stay here. Existing project budgets can override these defaults.
 
 | Date | What bit you (one line, ≤120 chars) | Landed |
 | --- | --- | --- |
+| 2026-12-31 | Match onboarding instructions to the exact engine release | test/stdio.test.mjs |
 | 2026-12-31 | Validate a release against a single immutable tree | tools/verify.mjs · AGENTS.md |
 
 ## §log
+
+### 2026-12-31 — Onboarding version checks
+
+- Both skill entry points and both installation guides said 0.6 despite different device schemas in 0.6.0 and 0.6.1. During the 0.7 change the engine and these four headings could drift independently.
+- Extended the plugin manifest test in test/stdio.test.mjs to check the first heading in each shipped skill and both installation guides against the engine release.
+- The four earlier headings fail the exact match. Check the new ones with `node --test test/stdio.test.mjs`. Older recovery instructions and public website downloads remain independent.
+- Included in the 0.7.0 working tree.
 
 ### 2026-12-31 — Isolated release checks
 

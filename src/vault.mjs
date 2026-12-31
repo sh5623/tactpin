@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { plainFile, overlaps, validId } from './projects.mjs';
 
-export const release = '0.6.1';
+export const release = '0.7.0';
 const source = dirname(fileURLToPath(import.meta.url));
 const modules =
-  'tactpin engine vault pages queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
+  'tactpin engine vault pages hook-routes inbox upgrade queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
     .split(' ')
     .map((n) => n + '.mjs');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -114,13 +114,16 @@ function load(root, expected) {
   const hash = sha(raw);
   if (expected && hash !== expected) throw Error('Local ledger changed. Inspect your backup before reconnecting.');
   const s = JSON.parse(raw);
-  const fields = ['works', 'rules', 'tasks', 'events', 'exceptions', 'questions', 'libraries'];
+  const fields = ['works', 'rules', 'tasks', 'events', 'exceptions', 'questions', 'libraries', 'grants', 'dispatches'];
   if (
-    ![6, 7].includes(s.schema) ||
+    ![6, 7, 8].includes(s.schema) ||
     !['ko', 'en'].includes(s.lang) ||
     !fields.every((f) => Array.isArray(s[f])) ||
     !s.works.every((w) => validId(w.id) && typeof w.title === 'string' && typeof w.note === 'string') ||
     new Set(s.works.map((w) => w.id)).size !== s.works.length ||
+    !s.libraries.every(l => validId(l.id) && s.works.some(w => w.id === l.work) &&
+      Array.isArray(l.files) && typeof l.index === 'string') ||
+    new Set(s.libraries.map(l => l.id)).size !== s.libraries.length ||
     !Number.isSafeInteger(s.sequence)
   )
     throw Error('Invalid workspace format.');
@@ -135,9 +138,9 @@ export function current(d) {
   checkRoot(d, meta.root);
   if (!/^[0-9a-f]{64}$/.test(meta.hash)) throw Error('Invalid local registration.');
   const { s } = load(meta.root, meta.hash);
-  if (s.schema !== 7)
+  if (s.schema !== 8)
     throw Error(
-      'Use the previous installed CLI for this device. Restore a private copy on a clean profile to upgrade.',
+      'Use the previous installed CLI on this device or preview upgrade to an unused folder.',
     );
   return {
     root: meta.root,
@@ -149,7 +152,17 @@ export function current(d) {
 
 export function restore(root) {
   const { s, hash } = load(root);
-  for (const w of s.works) read(inside(root, w.note));
+  // locate() in both restore callers finds renamed work notes by work_id.
+  for (const w of s.works) {
+    const file = inside(root, w.note);
+    if (stat(file)) read(file);
+  }
+  for (const m of s.memos ?? []) {
+    if (m.imported) continue;
+    if (typeof m.page !== 'string' || !m.page.startsWith('Inbox/'))
+      throw Error('Unexpected memo location.');
+    read(inside(root, m.page), 512 * 1024);
+  }
   for (const l of s.libraries) {
     if (l.indexHash && sha(read(inside(root, l.index))) !== l.indexHash)
       throw Error('Restore requires an intact source index.');
@@ -162,7 +175,10 @@ export function restore(root) {
     hash,
     state: {
       ...s,
-      schema: 7,
+      schema: 8,
+      memos: s.memos ?? [],
+      // Restored legacy notes keep their original layout until explicitly copied.
+      layout: s.layout ?? (s.schema < 8 && s.lang === 'ko' && s.works.some(w => w.note.startsWith('업무/')) ? 'legacy-ko' : 'english'),
       connections: [],
       exceptions: [],
       routes: {},

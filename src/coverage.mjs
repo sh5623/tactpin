@@ -1,5 +1,5 @@
 // Local owner review. Classifying a document never activates its contents.
-import { audit } from './library.mjs';
+import { audit, sourcedProposals } from './library.mjs';
 import { addWork, workBy } from './pages.mjs';
 import { digest, inside, read } from './vault.mjs';
 
@@ -34,6 +34,9 @@ function summary(state, { report, ref }) {
     mode: f.mode ?? null,
     reason: f.reason ?? null,
     holds: f.holds ?? [],
+    pendingReview: f.pendingReview === true,
+    priorHolds: f.priorHolds ?? [],
+    releaseHolds: f.releaseHolds ?? null,
     grants: state.grants.filter((g) => g.library === ref.id && g.key === f.key).map((g) => g.work),
   }));
   const byKey = new Map(ref.files.map((f) => [f.key, f]));
@@ -55,6 +58,10 @@ function summary(state, { report, ref }) {
   return {
     work: ref.work,
     library: ref.id,
+    edition: ref.edition ?? 1,
+    index: ref.index,
+    previous: (ref.editions ?? []).map((p) => ({ edition: p.edition ?? 1, index: p.index, files: p.files.length })),
+    pendingReview: records.filter((f) => f.pendingReview).length,
     total: records.length,
     placed,
     unassigned,
@@ -108,21 +115,27 @@ export function organize(root, state, input, newIds) {
   const view = diagnose(root, state, input);
   const { ref, report } = view;
   if (!report.ok) throw Error('Source or archive changed. Compare with audit before proceeding.');
-  if (state.grants.some((g) => g.library === ref.id))
+  const { works = [], entries, partial = false } = input;
+  if (!Array.isArray(entries) || !Array.isArray(works) || typeof partial !== 'boolean' ||
+      (partial ? !entries.length : entries.length !== ref.files.length))
+    throw Error('Review every archived source exactly once or select pending changes.');
+  const byPath = new Map(ref.files.map((f) => [f.path, f]));
+  const keys = new Set(entries.map((e) => {
+    const f = byPath.get(e?.path);
+    if (partial && !f?.pendingReview) throw Error('Only pending changes can be organized separately.');
+    return f?.key;
+  }));
+  if (state.grants.some((g) => g.library === ref.id && keys.has(g.key)))
     throw Error('Review and revoke published references for this library before reorganizing it.');
-  const fromLibrary = (item) =>
-    item?.source?.startsWith(ref.id + '/') || item?.origins?.some((o) => o.source?.startsWith(ref.id + '/'));
+  const fromLibrary = sourcedProposals(state, ref.id, keys);
   const selected = new Set([
     ...state.rules.filter((r) => r.active).map((r) => r.proposal),
     ...state.exceptions.filter((e) => !e.usedBy).map((e) => e.proposal),
   ]);
   if (
-    state.questions.some((q) => q.proposals.some((p) => (q.status === 'open' || selected.has(p.id)) && fromLibrary(p)))
+    state.questions.some((q) => q.proposals.some((p) => (q.status === 'open' || selected.has(p.id)) && fromLibrary.has(p.id)))
   )
     throw Error('Resolve source proposals and retire active decisions before reclassifying this library.');
-  const { works = [], entries } = input;
-  if (!Array.isArray(entries) || entries.length !== ref.files.length || !Array.isArray(works))
-    throw Error('Review every archived source exactly once.');
   if (new Set(works.map((w) => w.id)).size !== works.length) throw Error('Duplicate work ID.');
   for (const w of works) {
     if (state.works.some((old) => old.id === w.id)) {
@@ -132,7 +145,6 @@ export function organize(root, state, input, newIds) {
       newIds.push(w.id);
     }
   }
-  const byPath = new Map(ref.files.map((f) => [f.path, f]));
   const unresolved = new Set(byPath.keys());
   const issues = new Map();
   for (const i of report.issues) {
@@ -201,10 +213,19 @@ export function organize(root, state, input, newIds) {
         ...(h.evidence && { evidence: evidence(h.evidence, byPath) }),
       };
     });
+    if (f.priorHolds?.length && ['decision', 'reference', 'procedure'].includes(mode)) {
+      if (!blocked.length && !resolved.some((r) => r.action === 'hold') && !e.releaseHolds)
+        throw Error('Review prior holds. Apply holds for the new edition or explain why they no longer apply.');
+      if (e.releaseHolds !== undefined) f.releaseHolds = note(e.releaseHolds);
+      delete f.priorHolds;
+    }
     Object.assign(f, { target, related, mode, reason: note(e.reason), reviews: resolved, holds: blocked });
+    delete f.pendingReview;
   }
-  ref.organized = true;
-  state.schema = 7;
+  // A prior instruction must not be revived after a change to its sharing policy.
+  for (const rule of state.rules)
+    for (const past of rule.history) if (fromLibrary.has(past.proposal)) past.sourceStale = true;
+  ref.organized = ref.files.every((f) => f.mode);
   return {
     ...summary(state, view),
     works: state.works.map(({ id, title, note }) => ({ id, title, note })),

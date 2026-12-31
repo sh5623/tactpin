@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { planAdapter, profilePath } from './adapter.mjs';
 import { assertRouting } from './routing.mjs';
+import { bindRoutes, checkBindings, hookRoute, validateRoutes } from './hook-routes.mjs';
 import { agents, overlaps, plainFile, validId } from './projects.mjs';
 import { release } from './vault.mjs';
 import { fingerprint } from './records.mjs';
@@ -59,15 +60,32 @@ function contents(file) {
   return readFileSync(file);
 }
 
+function skillOptions(c) {
+  const invocation = c.invocation === undefined ? 'explicit' : c.invocation;
+  const description = c.description === undefined
+    ? 'Fetch reviewed guidance when the owner asks to use this Tactpin connection.'
+    : c.description;
+  if (!['explicit', 'automatic', 'direct'].includes(invocation) ||
+      typeof description !== 'string' || !description.trim() || description.trim() !== description ||
+      description.length > 400 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(description))
+    throw Error('Choose explicit, automatic or direct and a short single-line description.');
+  if (invocation === 'direct' && c.mode === 'new-bot')
+    throw Error('Use explicit invocation for a new bot or direct for an existing host.');
+  return { invocation, description };
+}
+
 function skill({ home, runtime, input: c }) {
-  const key = { work: c.works[0], by: c.id, generation: c.generation };
+  const { invocation, description } = skillOptions(c);
+  const key = { work: c.works.length === 1 ? c.works[0] : 'SELECT_WORK_ID', by: c.id, generation: c.generation };
   const command = (action, data) => '    printf \'%s\\n\' ' + quote(JSON.stringify({ ...key, ...data })) +
     ' | HOME=' + quote(home) + ' node ' + quote(runtime) + ' ' + action;
   const lines = [
     '---', 'name: tactpin-' + c.id,
-    'description: Use approved Tactpin guidance for ' + c.id + ' on ' + c.works.slice(0, 6).join(', ') + '.',
+    'description: ' + JSON.stringify(description),
+    ...(invocation === 'explicit' ? ['disable-model-invocation: true'] : []),
     '---', '', '# Tactpin · ' + c.id, '',
     'Use the owner-selected work ID from this list only: ' + c.works.join(', ') + '.',
+    ...(c.works.length > 1 ? ['Replace SELECT_WORK_ID in every example. Ask which work when unclear. Never guess from list order.'] : []),
     'Keep by and generation unchanged. Use a trusted Node installation. Supply JSON via stdin as data. Never interpolate owner text into a shell.',
     'Fetch context before each request. Stop on missing or stale registration. A preference cannot grant permission to send, delete, publish or skip checks.', '',
     command('context'), '',
@@ -89,6 +107,8 @@ function skill({ home, runtime, input: c }) {
   if (c.roles.includes('propose')) lines.push(
     'Reuse the same topic for competing suggestions. Explain the evidence and scope. Keep drafts separate from approved instructions.', '',
     command('propose', { topic: 'order', text: 'Report outages first', source: 'owner correction' }), '',
+    'Keep useful observations separate from decision requests. Capture a private memo for the weekly review only when needed. Never include credentials.', '',
+    command('capture', { text: 'A retry was necessary. See the local task record.' }), '',
   );
   if (c.roles.includes('notify')) lines.push(
     'Only the designated sender may use these commands. Check pending questions and claim a question before delivery. A claim records responsibility. It does not authorize a message.', '',
@@ -122,24 +142,38 @@ function details({ home, runtime, input: c }) {
     throw Error('Invalid connection or work identifiers.');
   }
   if (c.mode !== 'agent' && c.delivery !== 'skill') throw Error('Use skill delivery for a bot.');
+  if (c.delivery !== 'hook' && [c.projectWorks, c.linkedWorktrees, c.pluginRoots].some(x => x !== undefined))
+    throw Error('Project routing options require hook delivery.');
   if (c.delivery === 'manual') return {};
   if (!c.roles.includes('read')) throw Error('A skill or hook needs the read role.');
   const base = c.path ?? (c.mode === 'new-bot' ? join(home, 'Tactpin-Bots', c.id) : undefined);
   if (!absolute(base)) throw Error('Choose an absolute profile or bot directory.');
   const hook = c.delivery === 'hook';
-  if (hook && (!agents.includes(c.host) || c.works.length !== 1 || !Array.isArray(c.projects) ||
+  if (hook && (!agents.includes(c.host) || !Array.isArray(c.projects) ||
       !c.projects.length || c.projects.length > 32 || !c.projects.every(absolute))) {
-    throw Error('Choose claude or codex, one work and explicit project directories for a hook.');
+    throw Error('Choose claude or codex and explicit project directories for a hook.');
   }
+  if (hook) validateRoutes(c, absolute);
   const file = hook ? join(base, '.tactpin-links', c.id + '-' + c.generation, 'tactpin.mjs') :
+    c.invocation === 'direct' ? join(base, '.tactpin-links', c.id, 'CONNECT.md') :
     join(base, 'skills', 'tactpin-' + c.id, 'SKILL.md');
   return { base, file, body: Buffer.from(hook ? launcher(runtime, c) : skill({ home, runtime, input: c })), hook };
 }
 
 function adapter(home, c, file, remove = false) {
   const env = { [c.host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: c.path };
-  contents(profilePath(c.host, home, env)); // Reject linked, unowned or oversized settings before parsing.
-  return planAdapter({ home, script: file, agent: c.host, env, remove });
+  const profile = profilePath(c.host, home, env);
+  const current = contents(profile);
+  const saved = c.anchor?.settings;
+  let original;
+  if (remove && saved && current && saved.installed === fingerprint(current) &&
+      saved.backup.startsWith(profile + '.bak-') && dirname(saved.backup) === dirname(profile)) {
+    try {
+      const bytes = contents(saved.backup);
+      if (bytes && fingerprint(bytes) === saved.before) original = bytes;
+    } catch { /* No valid backup. Remove only the installed groups. */ }
+  }
+  return planAdapter({ home, script: file, agent: c.host, env, remove, original });
 }
 
 function projectKey(project) {
@@ -151,8 +185,8 @@ function projectKey(project) {
   return fingerprint(project, key, git ? identity(git) : null, git?.isFile() ? contents(pointer) : null);
 }
 
-function routing(home, c, file, profile, project) {
-  assertRouting({ home, script: file, agent: c.host, root: project, profile, skillRelease: release });
+function routing(home, c, file, profile, root, cwd = root) {
+  assertRouting({ home, script: file, agent: c.host, root, cwd, profile, skillRelease: release, pluginRoots: c.pluginRoots });
 }
 
 function inspect(opts) {
@@ -163,6 +197,7 @@ function inspect(opts) {
   if (base === home || [root, runtime, join(home, '.tactpin'), join(home, '.local/share/tactpin')].some(p => p && overlaps(p, base))) {
     throw Error('Choose a separate location outside the engine and knowledge folder.');
   }
+  if (!hook) Object.assign(summary, skillOptions(c));
   const keys = route(base, file);
   const present = !!stat(base);
   const previous = contents(file);
@@ -184,7 +219,7 @@ function inspect(opts) {
     if (previous?.equals(body) && c.anchor?.file === fingerprint(body)) files.push({ file, body });
     else if (previous) preserved.push(file);
   }
-  let host;
+  let host, bindings;
   if (hook) {
     host = adapter(home, c, file, !!remove);
     if (host.before && !(stat(host.profile).mode & 0o200n)) throw Error('Host settings are read-only.');
@@ -194,6 +229,10 @@ function inspect(opts) {
         projects.push(projectKey(project));
         routing(home, c, file, host.profile, project);
       }
+      bindings = bindRoutes(c, directory);
+      summary.routes = bindings.routes.map(({ project, work }) => ({ project, work }));
+      summary.linkedWorktrees = !!c.linkedWorktrees;
+      summary.pluginRoots = c.pluginRoots ?? [];
       if (host.status !== 'add') throw Error('Connection already installed.');
     }
     summary.settings = host.profile;
@@ -209,8 +248,8 @@ function inspect(opts) {
   if (remove && files.length && directories.length) summary.pruneIfEmpty = directories;
   if (preserved.length) summary.preserved = preserved;
   if (remove && !files.length && host?.status !== 'remove') summary.action = preserved.length ? 'preserve' : 'absent';
-  summary.seal = fingerprint(keys, projects, files, previous, host?.before);
-  return { summary, files, base, file, body, host, projects, directories };
+  summary.seal = fingerprint(keys, projects, files, previous, host?.before, bindings);
+  return { summary, files, base, file, body, host, projects, directories, bindings };
 }
 
 function makeParent(base, file, undo) {
@@ -252,7 +291,8 @@ function alterConfig(host, undo) {
   const { file, before } = host;
   const key = directory(dirname(file));
   const mode = before ? Number(stat(file).mode & 0o777n) : 0o600;
-  if (!host.apply().changed) return;
+  const { changed, backup } = host.apply();
+  if (!changed) return;
   // Reformatting compact user JSON can cross the routing reader's limit.
   // Register rollback before rejecting the expanded settings.
   const installed = readFileSync(file);
@@ -266,6 +306,7 @@ function alterConfig(host, undo) {
   });
   if (installed.length > 2097152) throw Error('Expanded settings exceed the routing limit.');
   if (before) chmodSync(file, mode);
+  if (backup) return { backup, before: fingerprint(before), installed: fingerprint(installed) };
 }
 
 // The caller commits the registration after apply, and calls the returned undo
@@ -281,7 +322,7 @@ export function planLink(options) {
       warning: 'Inspect the original link manually. No host files will be modified.' }, apply: () => () => {} };
   }
   function apply() {
-    const { summary: next, files, host, base, body, projects, directories } = inspect(options);
+    const { summary: next, files, host, base, body, projects, directories, bindings } = inspect(options);
     if (fingerprint(summary) !== fingerprint(next)) throw Error('Connection changed. Preview again.');
     const undo = [];
     const rollback = () => {
@@ -292,10 +333,10 @@ export function planLink(options) {
     try {
       if (host && remove) alterConfig(host, undo);
       for (const file of files) alterFile(base, file, remove, undo, directories);
-      if (host && !remove) alterConfig(host, undo);
+      const settings = host && !remove ? alterConfig(host, undo) : undefined;
       if (base && !remove) {
         const created = directories.map(p => [p, directory(p)]);
-        input.anchor = { base: directory(base), file: fingerprint(body), projects, created };
+        input.anchor = { base: directory(base), file: fingerprint(body), projects, created, ...bindings, ...(settings ? { settings } : {}) };
         undo.push(() => { delete input.anchor; });
       }
       return rollback;
@@ -320,6 +361,7 @@ export function linkStatus(options) {
     if (hook) {
       const host = adapter(home, c, file);
       if (host.status !== 'installed') return 'missing';
+      if (!checkBindings(c, directory)) return 'unavailable';
       for (const [n, project] of c.projects.entries()) {
         if (projectKey(project) !== c.anchor.projects[n]) return 'unavailable';
         routing(home, c, file, host.profile, project);
@@ -340,14 +382,16 @@ export function hookWork(options) {
         c.host === 'claude' && ['general-purpose', 'claude'].includes(event.agent_type))) return null;
     if (event.hook_event_name === 'SessionStart' && event.source !== undefined &&
         !['startup', 'resume', 'clear', 'compact', 'fork'].includes(event.source)) return null;
-    const project = c.projects.filter(p => event.cwd === p || event.cwd.startsWith(p + sep))
-      .sort((a, b) => b.length - a.length)[0];
-    if (!project || realpathSync(event.cwd) !== event.cwd || linkStatus(options) !== 'installed') return null;
+    if (realpathSync(event.cwd) !== event.cwd || !stat(event.cwd)?.isDirectory()) return null;
+    const route = hookRoute(c, event.cwd, directory);
+    if (!route || linkStatus(options) !== 'installed') return null;
     const { file } = details(options);
-    for (let p = event.cwd; p !== project; p = dirname(p)) {
+    const profile = profilePath(c.host, home, env);
+    for (let p = event.cwd; p !== route.root; p = dirname(p)) {
       if (stat(join(p, '.git')) || !stat(p)?.isDirectory()) return null;
-      routing(home, c, file, profilePath(c.host, home, env), p);
     }
-    return c.works[0];
+    if (route.root !== route.project || event.cwd !== route.root)
+      routing(home, c, file, profile, route.root, event.cwd);
+    return route.work;
   } catch { return null; }
 }

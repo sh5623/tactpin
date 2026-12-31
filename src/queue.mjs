@@ -23,6 +23,13 @@ function inspect(c, script) {
   return digest([c.generation, script, raw]);
 }
 
+// The bot may already hold this question from before Tactpin. Width, case and spacing never
+// make a second question. A row without a Tactpin reference stays the bot's own.
+const HELD = 'review-needed';
+const plain = (value) =>
+  typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase() : '';
+const native = (row) => typeof row.ref !== 'string' || !row.ref.startsWith('tactpin:');
+
 export function configureQueue(state, c, input) {
   const work = input.work;
   for (const row of state.connections) if (row.queues) delete row.queues[work];
@@ -93,10 +100,43 @@ export function syncQueue(home, state, input) {
       throw Error('Ambiguous delivery. Verify the existing queue entry.');
     return r;
   };
-  let row = locate(list()),
+  const rows = list();
+  let row = locate(rows),
     added = false;
   if (!row) {
     if (q.status !== 'open') throw Error('Do not deliver a closed question.');
+    if (prior && prior.status !== HELD) throw Error('Ambiguous delivery. Verify the existing queue entry.');
+    // Never add a copy of the bot's own question, adopt its row or import its answer.
+    // The hold lasts until the owner inspects the bot and releases the question.
+    // Native forms may store just the bare question. Tactpin adds a topic and
+    // numbered alternatives when rendering that same question for delivery.
+    const full = plain(wording), title = plain(q.topic);
+    const candidate = q.proposals.length === 1 ? plain(q.proposals[0].text) : '';
+    const twins = rows.filter((r) => {
+      const question = plain(r.question);
+      if (!native(r) || !question) return false;
+      if (question === full) return true;
+      // A title or a short answer alone is ambiguous. Match a standalone
+      // question or the complete proposal stored under the very same topic.
+      if (question === title && question.endsWith('?')) return true;
+      return question === candidate && (question.endsWith('?') || plain(r.topic) === title);
+    }).map((r) => r.id);
+    const existing = [...new Set(twins)].slice(0, 8);
+    if (prior || existing.length) {
+      const hold = prior ?? { question: q.id, by, generation: c.generation, ref, status: HELD, existing };
+      if (!prior) state.dispatches.push(hold);
+      else if (existing.length) hold.existing = existing;
+      return {
+        question: q.id,
+        externalId: null,
+        added: false,
+        needsReview: true,
+        pendingClose: false,
+        approved: false,
+        status: HELD,
+        existing: hold.existing,
+      };
+    }
     const id = invoke(
       'add',
       '--source',
@@ -106,7 +146,7 @@ export function syncQueue(home, state, input) {
       '--question',
       wording,
       '--recommended',
-      'Review this decision in Tactpin.',
+      state.lang === 'ko' ? 'Tactpin에서 이 판단을 검토해 주세요.' : 'Review this decision in Tactpin.',
       '--ref',
       ref,
     );
@@ -134,5 +174,6 @@ export function syncQueue(home, state, input) {
     needsReview: !!record.reply || record.options !== digest(q.proposals),
     pendingClose: q.status === 'closed',
     approved: false,
+    status: record.status,
   };
 }

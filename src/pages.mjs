@@ -5,10 +5,20 @@ import { validId, plainFile } from './projects.mjs';
 import { inside, sha, stat, read } from './vault.mjs';
 
 export function labels(state) {
-  const ko = state.lang === 'ko';
-  return ko
+  return state.layout === 'legacy-ko'
     ? { work: '업무', log: '기록', common: '공통', health: '검진', rules: '결정', refs: '자료' }
     : { work: 'Work', log: 'Records', common: 'Shared', health: 'Checks', rules: 'Decisions', refs: 'Sources' };
+}
+// Folder names stay stable when the display language changes. Preserve imported source paths verbatim.
+const groupNames = new Map(Object.entries({
+  개발: 'Development', 운영: 'Operations', '업무 관리': 'Management', 공통: 'Shared',
+  디자인: 'Design', 기획: 'Planning', 프로젝트: 'Projects', 개인: 'Personal', 보고: 'Reporting',
+  관리: 'Management', 제품: 'Product', 문서: 'Documents', 기술: 'Engineering', 업무: 'Work',
+}));
+export function groupFolder(group) {
+  if (!group) return '';
+  if (/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(group)) return group;
+  return groupNames.get(group.normalize()) ?? 'Group-' + sha(group.normalize()).slice(0, 10);
 }
 const flat = (t) =>
   String(t)
@@ -29,10 +39,10 @@ export function addWork(state, id, title, group) {
     )
       throw Error('Use a short, plain work name.');
   }
-  const note = join(labels(state).work, group ?? '', title + '.md');
+  const note = join(labels(state).work, groupFolder(group), title + '.md');
   if (state.works.some((w) => w.note.normalize().toLowerCase() === note.normalize().toLowerCase()))
     throw Error('A work note with that title exists.');
-  state.works.push({ id, title, note });
+  state.works.push({ id, title, note, ...(group ? { group } : {}) });
 }
 export const workBy = (state, id) => {
   const w = state.works.find((w) => w.id === id);
@@ -104,8 +114,20 @@ export function buildPages(state, root, writes, newIds = []) {
     ),
     '',
   ];
+  const inbox = 'Inbox/README.md';
+  view(inbox, [
+    '# ' + say('받은 메모', 'Inbox'), '',
+    link(say('내 업무', 'Start'), 'Start.md', inbox), '',
+    say('업무 ID에 해당하는 하위 폴더에 Markdown 메모를 남기세요. 예를 들어 첫 번째 업무의 메모는 아래에 둡니다.',
+        'Save a Markdown note under the work ID. For the first work use this path.'), '',
+    '\u0060Inbox/' + state.works[0].id + '/note.md\u0060', '',
+    say('주간 정리 때 근거를 확인합니다. 승인 전 메모는 업무 지침에 포함되지 않습니다.',
+        'Review the evidence each week. A private memo stays out of guidance until approved.'), '',
+  ]);
+  index.push('- ' + link(say('받은 메모', 'Inbox'), inbox) + ' · ' +
+    say('메모를 모으고 주간 검토에서 정리하세요.', 'Collect notes for weekly review.'), '');
   const reviewed = state.libraries.filter((ref) => ref.organized);
-  const placement = (ref) => l.log + '/' + say('이전 검토', 'Migration') + '-' + ref.id + '.md';
+  const placement = (ref) => l.log + '/' + (state.layout === 'legacy-ko' ? '이전 검토' : 'Migration') + '-' + ref.id + '.md';
   const type = (mode) =>
     ko
       ? {
@@ -155,12 +177,13 @@ export function buildPages(state, root, writes, newIds = []) {
           '**' + type(f.mode) + '** · ' + flat(f.reason),
           '',
         );
-        if (f.related.length)
+        if (f.pendingReview) rows.push(say('새 판 검토 대기', 'Review this edition before sharing.'), '');
+        if (f.related?.length)
           rows.push(
             say('함께 보는 업무', 'Related work') + ' · ' + f.related.map((id) => flat(labelsById.get(id))).join(', '),
             '',
           );
-        for (const r of f.reviews)
+        for (const r of f.reviews ?? [])
           rows.push(
             '- ' +
               (ko ? risks[r.reason] : r.reason) +
@@ -172,7 +195,7 @@ export function buildPages(state, root, writes, newIds = []) {
               flat(r.note) +
               evidence(r.evidence),
           );
-        for (const h of f.holds)
+        for (const h of f.holds ?? [])
           rows.push(
             '- ' +
               say('전달 보류', 'Withheld') +
@@ -229,10 +252,15 @@ export function buildPages(state, root, writes, newIds = []) {
       say('연결 ' + count + '개 · 기준 ' + rules.length + '개', 'Connections ' + count + ' · rules ' + rules.length),
     );
     for (const r of rules) index.push('- ' + flat(r.topic) + ' · v' + r.revision + '  ' + flat(r.text).slice(0, 130));
+    const scoped = state.grants.filter(g => g.work === w.id);
+    for (const grant of scoped) {
+      const doc = state.libraries.find(lib => lib.id === grant.library)?.files.find(f => f.key === grant.key);
+      if (doc) index.push('- ' + say('참고', 'Reference') + ' · ' + link(doc.path, doc.page));
+    }
     for (const f of assigned.filter((f) => !f.mode)) index.push('- ' + link(f.path, f.page));
     for (const ref of reviewed) {
       const direct = ref.files.filter((f) => f.target === w.id).length;
-      const related = ref.files.filter((f) => f.related.includes(w.id)).length;
+      const related = ref.files.filter((f) => f.related?.includes(w.id)).length;
       if (direct || related)
         index.push(
           '- ' +

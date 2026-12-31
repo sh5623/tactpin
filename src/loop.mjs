@@ -153,7 +153,7 @@ function retire(s, input, at) {
   if (!rule || s.questions.some(q => q.rule === rule.id && q.status === 'open')) {
     throw Error('Expected an active rule without open questions.');
   }
-  const prior = rule.history.find(r => r.revision === input.restore && live(r, at));
+  const prior = rule.history.find(r => r.revision === input.restore && !r.sourceStale && live(r, at));
   if (input.restore !== undefined && !prior) throw Error('Unknown or expired restore revision.');
   const next = { revision: rule.revision + 1, active: !!prior, changedAt: at };
   if (prior) {
@@ -164,6 +164,45 @@ function retire(s, input, at) {
   replace(rule, next);
   return { rule: rule.id, revision: rule.revision, works: rule.works, active: rule.active,
     affected: reassess(s, null, rule.id, at) };
+}
+
+// An owner-approved edition change withdraws decisions that depended on the
+// changed evidence. Never treat a withdrawal as an answer to a pending question.
+export function suspendSources(s, stale) {
+  const at = now(), rules = [], questions = [], exceptions = [];
+  for (const q of s.questions) {
+    if (q.status !== 'open') continue;
+    const invalid = q.proposals.filter(p => stale.has(p.id));
+    if (!invalid.length) continue;
+    questions.push({ id: q.id, work: q.work, topic: q.topic, proposals: invalid.map(p => p.id) });
+    q.proposals = q.proposals.filter(p => !stale.has(p.id));
+    if (!q.proposals.length && q.reason !== 'repeat-failure')
+      Object.assign(q, { status: 'closed', choice: 'source-updated', closedAt: at });
+    reassess(s, { ...q, proposals: invalid }, null, at);
+  }
+  for (const r of s.rules) {
+    if (r.active && stale.has(r.proposal)) {
+      rules.push({ id: r.id, topic: r.topic, works: r.works, revision: r.revision, text: r.text, source: r.source });
+      replace(r, { revision: r.revision + 1, active: false, changedAt: at });
+      // Other proposals remain proposals. Their owner preview must be renewed.
+      for (const q of s.questions)
+        if (q.status === 'open' && q.rule === r.id) q.base = r.revision;
+      reassess(s, null, r.id, at);
+    }
+    for (const h of r.history) if (stale.has(h.proposal)) h.sourceStale = true;
+  }
+  s.exceptions = s.exceptions.filter(e => {
+    if (!stale.has(e.proposal)) return true;
+    exceptions.push({ id: e.id, work: e.work, task: e.usedBy });
+    return false;
+  });
+  // Also invalidate verification of previously dispatched one-time answers,
+  // including after restore, when device-specific exceptions have been removed.
+  for (const t of s.tasks) {
+    if (t.once && (exceptions.some(e => e.id === t.once) || stale.has(t.onceProposal)))
+      t.onceExpiry = new Date(0).toISOString();
+  }
+  return { rules, questions, exceptions };
 }
 
 function assumptionList(s, work, ids, at) {
@@ -215,7 +254,7 @@ function delegate(s, input, at) {
   const proposals = assumptions.map(a => a.proposal);
   s.tasks.push({ id, work, to, by, generation: connection.generation, revision: ctx.revision, snapshot,
     proposals, checks, status: 'pending', createdAt: at, retain: input.retain === true, once: once?.id ?? null,
-    onceExpiry: exception?.expiry ?? null });
+    onceExpiry: exception?.expiry ?? null, onceProposal: once?.proposal ?? null });
   if (once) once.usedBy = id;
   return { task: id, to, prompt, revision: ctx.revision, proposals };
 }

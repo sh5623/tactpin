@@ -38,7 +38,7 @@ test('MCP negotiates protocol and lists only tools supported by the bound connec
   assert.equal(start.result.serverInfo.version, release);
   assert.deepEqual(pong, { jsonrpc: '2.0', id: 'abc', result: {} });
   assert.deepEqual(listing.result.tools.map(t => t.name), [
-    'tactpin_context', 'tactpin_propose', 'tactpin_delegate', 'tactpin_verify', 'tactpin_ack', 'tactpin_sources', 'tactpin_health',
+    'tactpin_context', 'tactpin_propose', 'tactpin_delegate', 'tactpin_verify', 'tactpin_ack', 'tactpin_sources', 'tactpin_health', 'tactpin_capture',
   ]);
   for (const { inputSchema } of listing.result.tools) {
     assert.equal(inputSchema.additionalProperties, false);
@@ -55,6 +55,7 @@ test('MCP preserves the actual handoff and answer, and never dispatches a notifi
     ['delegate', { work: 'desk', to: 'worker', task: 'report', proposals: ['p'] }],
     ['verify', { work: 'desk', task: 't', output: '주문 2건\n검색 7건\n' }],
     ['health', { work: 'desk' }],
+    ['capture', { work: 'desk', text: 'Investigate the retry policy.' }],
   ];
   const rows = run(...ready, invoke(undefined, ...samples[1]), ...samples.map(([a, b], i) => invoke(i + 1, a, b)));
   assert.equal(rows.length, 1 + samples.length);
@@ -100,6 +101,10 @@ test('both plugin manifests ship one shared onboarding skill', () => {
   assert.equal(claude.name, 'tactpin');
   assert.equal(claude.version, release);
   assert.equal(claude.version, codex.version);
+  for (const path of ['SKILL.md', codex.onboardingSkill, 'INSTALL.md', 'docs/personal.ko.md']) {
+    const heading = read(path).split('\n').find(line => line.startsWith('# '));
+    assert.equal(heading?.match(/Tactpin (\d+\.\d+\.\d+)(?![.\d])/u)?.[1], release, path);
+  }
   assert.equal(codex.onboardingSkill, codex.skills + 'tactpin/SKILL.md');
   assert.match(read(codex.onboardingSkill), /^---\nname: tactpin\n/);
 });
