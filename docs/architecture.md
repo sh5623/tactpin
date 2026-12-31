@@ -1,32 +1,38 @@
-# Tactpin 0.7.0 architecture
+# Tactpin 0.8.0 architecture
 
 The package starts at [src/tactpin.mjs](../src/tactpin.mjs). A skill and a stdio MCP interface share the same local command handler. Every request is bound to one work. Tools handle execution and transport. The core makes no provider calls.
 
 | Module | Responsibility |
 | --- | --- |
 | engine | Route work, validate grants, preview owner actions, claim notifications, observe trusted metrics |
+| brief, live | [Task navigation](brief.md), mandatory conditions, [scoped Markdown sections](live.md) and current decision inputs |
+| dispatch | [One shared host launcher](routing8.md) with profile and checkout checks on every request |
 | vault | Install an explicit list of modules, bind the local device, protect file changes under one writer lock |
 | pages | Generate Start, decisions and checks without overwriting changed views. Keep editable work notes by work_id |
-| coverage | Owner-reviewed placement, cross-references, per-warning evidence, held ranges and change detection. Schema 8 prevents older clients from interpreting reviewed pages without their restrictions. |
+| coverage | Owner-reviewed placement, cross-references, per-warning evidence, held ranges and change detection. Schema 9 prevents older clients from interpreting reviewed pages without their restrictions. |
 | transfer, library | Scan Markdown, retain source digests, present review issues, publish passages, compare and restore |
 | connectors, hook-routes, routing | Scoped skill or direct file, registered project-to-work routing, verified Git worktrees, explicit shared plugin stores and reversible removal |
 | inbox | Private captures and manual Markdown notes, weekly diagnostics, owner triage and explicit proposals |
-| upgrade | Copy registered notes and sources from 0.6 to a new English layout and reconnect on the device |
+| upgrade | Copy registered notes and sources from 0.6 or 0.7 to a new English layout and reconnect on the device |
 | queue | Approved existing-bot script for explicit question mirroring and untrusted replies. No automatic closing or external delivery |
 | loop | Group proposals, scope decisions, bind handoffs, evaluate output, revisit affected drafts, compute health |
 | stdio | MCP initialization and connection-scoped tools, no owner actions |
 
-The folder contains editable work notes, optional sources, generated pages and a private portable ledger in `.tactpin/state.json`. It records decisions and previous revisions, proposals, exceptions, task checks and feedback. Worker output retention is opt-in per task. Protect all copies as personal data. The ledger is limited to 128 MiB. The hidden device directory `~/.local/share/tactpin/personal/` contains the registered location, expected ledger digest, connector details and trusted observation sources. A restored folder requires new connections. The installed code lives under `~/.local/share/tactpin/releases/0.7.0/`.
+The folder contains editable work notes, optional sources, generated pages and a private portable ledger in `.tactpin/state.json`. It records decisions and previous revisions, proposals, exceptions, task checks and feedback. Worker output retention is opt-in per task. Protect all copies as personal data. The ledger is limited to 128 MiB. The hidden device directory `~/.local/share/tactpin/personal/` contains the registered location, expected ledger digest, connector details and trusted observation sources. A restored folder requires new connections. The installed code lives under `~/.local/share/tactpin/releases/0.8.0/`.
 
 The lock serializes writes on this device. A failed update rolls back completed writes when the original files can be identified. If the process stops between replacing the ledger and the device registration, reads fail closed on hash mismatch. Restore from a reviewed private backup. This is local consistency checking, not isolation from processes acting as the owner. No live multi-device merge is supported.
 
-The previous CLI stays available for users maintaining an earlier installation. Run its original installed copy for recovery. Use [upgrade](../INSTALL.md#upgrade-from-06) for a private copy of an earlier 0.6 folder. Restore removes device grants. Verify the new folder before switching any host.
+The previous CLI stays available for users maintaining an earlier installation. Run its original installed copy for recovery. Use [upgrade](../INSTALL.md#upgrade-from-06-or-07) for a private copy of an earlier 0.6 or 0.7 folder. Restore removes device grants. Verify the new folder before switching any host.
 
 ## Working copies and approvals
 
 Folder names are independent of the interface language. Work notes stay editable in Work. Inbox receives private observations. Records contains generated review and check pages. Shared groups cross-work decisions. Sources holds each imported edition and its original relative paths. Tactpin keeps old editions for comparison, so disk usage increases with each update.
 
 A reference belongs to a library, document and receiving work. Disjoint selections retain separate ranges. Changes to the ranges invalidate old handoffs. Updating a source pauses affected approvals and related evidence until the owner reviews them again. Run [weekly](inbox.md) on demand. No background process accesses the old source directory.
+
+Use the private device registry for host permissions and the plain work notes for owner-selected live inputs. Never store observed note bodies in the ledger as a side effect of reading. A receipt from the hook records output, not proof of user action or model understanding. Explicit acknowledgement is tracked separately.
+
+An archive update can retain a unique verbatim selection when only surrounding text moved. New content remains private, changes in reviewed evidence or holds require review, and ambiguous matches are suspended. A retained selection contributes the same delivery revision until its text or scope changes.
 
 A hook routes each project to exactly one work. Only a registered common Git directory and a verified backlink qualify a linked checkout. The host profile and declared plugin roots are local device data. The default skill requires explicit invocation on hosts that honor that flag. Direct connections use a private guide outside skill discovery.
 

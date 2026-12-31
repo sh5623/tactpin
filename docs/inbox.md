@@ -6,15 +6,26 @@ Run each action with the installed runtime, passing one JSON object on standard 
 
 ## Leave a private memo
 
-Use `capture` with the work ID, the observation and optional topic and source.
+Use `capture` with the work ID, the observation and optional topic and source. Give each observation a unique `requestId` so a retry can safely recover the original receipt.
 
 ```json
-{"work":"meetings","topic":"Order","text":"Readers missed the next steps at the bottom of the notes.","source":"Team retrospective"}
+{"work":"meetings","requestId":"retrospective-42:1","topic":"Order","text":"Readers missed the next steps at the bottom of the notes.","source":"Team retrospective"}
 ```
 
-A connected tool needs the `propose` role and the registered `by` and `generation` values. MCP supplies these values for `tactpin_capture`. Each capture writes a distinct file under `Inbox/meetings/`. It immediately returns the memo ID and relative path. It opens no question and does not send a message. Keep credentials out of the text. Keep the entire folder private.
+A connected tool needs the `propose` role and the registered `by` and `generation` values. MCP supplies these values for `tactpin_capture`. Each new observation writes a distinct file under `Inbox/meetings/`. A successful response returns the memo ID and relative path. It opens no question and does not send a message. Keep credentials out of the text. Keep the entire folder private.
 
 You can also write `Inbox/meetings/retrospective.md` in your editor. A note directly in `Inbox/` can set `work_id: meetings` in its front matter. An unassigned note requires a work ID when you review it. Reserve `Inbox/README.md` for the generated introduction. Tactpin accepts simple `topic`, `created` and `source` fields in front matter. File contents cannot assign reviewer approval.
+
+### Concurrent workers and retries
+
+Use a new opaque ID per memo, such as a UUID. An ID is 1–128 ASCII characters, starting with a letter or digit. Subsequent characters can include a period, underscore, colon or hyphen. The ID is scoped to this work and sender registration. Connecting again creates a new generation and a separate scope. Without an ID, each accepted capture creates a new file.
+
+Keep the original request in the sender’s private, durable outbox until it receives a successful response. Use the same work, registration, ID and exact payload on retry. A new capture returns `duplicate:false`. A repeat returns `duplicate:true` and the same memo ID and path. The receipt describes the initial save. Retrying cannot overwrite a later edit or change a review decision. A missing original needs inspection.
+
+- A busy writer waits and retries lock acquisition for up to two seconds. On timeout, the CLI exits with a JSON error on stderr. MCP returns a tool error with a JSON text payload. If `code` is `TACTPIN_BUSY` and `retryable` is true, leave the request in the private outbox and retry after `retryAfterMs`. Do not remove the lock. Persistent failure needs a host alert and the original request kept for recovery.
+- If a response is interrupted, send the same keyed request again through the original registration. Compare the receipt before removing it from the outbox. Inspect an unkeyed attempt before retrying.
+- `CAPTURE_ID_CONFLICT` means the ID already identifies different text, topic or source. Resolve the conflict before sending anything else. Use a fresh ID only for a distinct observation.
+- No lock timeout writes unverified input to the shared workspace. The sender remains responsible for holding its pending requests securely. Avoid putting memo text in notifications or logs.
 
 ## Check the folder
 

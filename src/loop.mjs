@@ -3,6 +3,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluate, validateChecks } from './evaluate.mjs';
+import { guideFor, composeBriefText } from './brief.mjs';
+import { formatReadings } from './live.mjs';
 import { checkPreference } from './projects.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -84,10 +86,18 @@ function active(s, work, at) {
 function context(s, work, at) {
   const rows = active(s, work, at);
   const rules = rows.map(({ id, topic, text, revision, kind, expiry }) => ({ id, topic, text, revision, kind, expiry }));
-  const references = (s.grants ?? []).filter(g => g.work === work).map(g => [g.library, g.key, g.hash]);
-  const revision = digest([work, rules, rows.map(r => r.checks), references]);
+  const references = (s.grants ?? []).filter(g => g.work === work).map(g => [g.library, g.key, g.deliveryHash ?? g.hash]);
+  const guide = guideFor(s,work,rules);
+  const readings = (s.readings ?? []).filter(row=>row.work===work);
+  const fingerprints = readings.map(row=>[row.id,row.hash,row.unavailable ?? false]);
+  const revision = digest([work, rules, rows.map(r => r.checks), references,
+    ...(guide ? [guide] : []), ...(readings.length ? [fingerprints] : [])]);
   const lines = rules.map(r => '- ' + r.topic + ' · r' + r.revision + (r.expiry ? ' · expires ' + r.expiry : '') + '\n' + r.text);
-  return { work, revision, rules, text: lines.join('\n\n') };
+  const values = readings.map(({checks,...row})=>row);
+  const blocked = !!guide?.blocked || values.some(r=>r.kind === 'choice' && r.unavailable);
+  const body = [lines.join('\n\n'), formatReadings(values)].filter(Boolean).join('\n\n');
+  return { work, revision, rules, text: composeBriefText(guide,body),
+    ...(guide && {guide}), ...(values.length ? {live:values} : {}), ...(blocked && {blocked}) };
 }
 
 function checkConflicts(s, topic, works, rule, question) {
@@ -224,6 +234,7 @@ function delegate(s, input, at) {
   if (!connection) throw Error('Target needs read access to this work.');
   if (open(s, work).some(q => q.reason === 'repeat-failure')) throw Error('Repeated failure. Review the open question before retrying.');
   const ctx = context(s, work, at);
+  if (ctx.blocked) throw Error('Required guidance is unavailable. Review this work before delegation.');
   if (input.observed !== undefined && input.observed !== ctx.revision) throw Error('Stale work revision. Fetch context again.');
   if (input.retain !== undefined && (by !== null || typeof input.retain !== 'boolean')) {
     throw Error('Only the owner can enable output retention.');
@@ -239,13 +250,19 @@ function delegate(s, input, at) {
         (current?.revision ?? 0) !== once.base || !exception || !live({ ...exception, active: true }, at) ||
         assumptions.some(a => a.topic === once.topic)) throw Error('Invalid, stale or consumed one-time decision.');
   }
+  if (ctx.guide?.requiredRules.some(id => id === once?.rule || assumptions.some(a=>a.rule === id)))
+    throw Error('A one-time exception or draft cannot override required guidance.');
   const rows = active(s, work, at).filter(r => r.topic !== once?.topic && !assumptions.some(a => a.rule === r.id));
   const snapshot = rows.map(({ id, revision, checks }) => ({ rule: id, revision, checks }));
+  for (const row of s.readings ?? []) if (row.work===work && row.kind==='choice' && row.checks)
+    snapshot.push({rule:null, choice:row.id, revision:row.hash, checks:row.checks});
   if (once) snapshot.push({ once: once.id, rule: once.rule, revision: once.base, checks: exception.checks });
   const id = randomUUID();
   const prompt = [
     'Tactpin · ' + work + ' · ' + id + ' · revision ' + ctx.revision,
     'Preferences never grant action permissions or authorize skipping review.',
+    ...(ctx.guide?.text ? [ctx.guide.text] : []),
+    ...(ctx.live?.length ? [formatReadings(ctx.live)] : []),
     ...rows.map(r => r.topic + ' · r' + r.revision + (r.expiry ? ' · expires ' + r.expiry : '') + '\n' + r.text),
     ...(once ? ['For this task only · ' + once.topic + '\n' + exception.text] : []),
     ...assumptions.map(a => 'Unconfirmed assumption · draft only, do not publish · ' + a.topic + '\n' + a.text),
@@ -401,7 +418,7 @@ function health(s, { work }, at) {
   });
   return {
     work, revision, superseded: completed.length - fresh.length, open: questions.length,
-    blocked: questions.some(q => q.reason === 'repeat-failure'), expired: rules.filter(r => r.expired).length,
+    blocked: !!context(s,work,at).blocked || questions.some(q => q.reason === 'repeat-failure'), expired: rules.filter(r => r.expired).length,
     total: tasks.length, pending: count(tasks, 'pending'), draft: count(tasks, 'draft'), stale: count(tasks, 'stale'),
     passed: count(fresh, 'passed'), failed: count(fresh, 'failed'), unchecked: count(fresh, 'unchecked'),
     once: tasks.filter(t => t.once).length, independent: fresh.filter(t => t.independent).length,

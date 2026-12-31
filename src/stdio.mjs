@@ -33,7 +33,7 @@ const tools = [
   tool('ack', 'Record receipt of the current work revision.', ['revision']),
   tool('sources', 'Retrieve a reviewed reference passage advertised by context.', ['library','key']),
   tool('health', 'Read review and verification metrics for one registered work ID.'),
-  tool('capture', 'Save a private work memo for later review without changing guidance.', ['text'], { topic: field, source: field }),
+  tool('capture', 'Save a private work memo for later review without changing guidance.', ['text'], { topic: field, source: field, requestId: { ...field, maxLength:128, pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]*$' } }),
 ];
 
 function valid(schema, args) {
@@ -50,6 +50,11 @@ function valid(schema, args) {
 }
 
 const error = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+export function retryInfo(e) {
+  return { code:e.code, message:e.code === 'TACTPIN_BUSY' ? 'Another update is in progress. Retry after it finishes, keeping the same request ID.' :
+    'The request ID belongs to another memo.', retryable:!!e.retryable,
+    ...(e.retryAfterMs ? {retryAfterMs:e.retryAfterMs} : {}) };
+}
 function session(call, version) {
   let phase = 'new';
   return message => {
@@ -83,7 +88,9 @@ function session(call, version) {
     try {
       const answer = call(spec.name.slice('tactpin_'.length), params.arguments);
       return result({ content: [{ type: 'text', text: JSON.stringify(answer) }] });
-    } catch {
+    } catch (e) {
+      if (['TACTPIN_BUSY','CAPTURE_ID_CONFLICT'].includes(e.code))
+        return result({ isError: true, content:[{type:'text',text:JSON.stringify(retryInfo(e))}] });
       // Filesystem and engine errors can include private paths or draft text.
       return result({ isError: true, content: [{ type: 'text', text:
         'Tactpin rejected the request. Check the work ID, connection roles, current revision and task state locally before retrying.' }] });

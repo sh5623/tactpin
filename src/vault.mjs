@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { plainFile, overlaps, validId } from './projects.mjs';
 
-export const release = '0.7.0';
+export const release = '0.8.0';
 const source = dirname(fileURLToPath(import.meta.url));
 const modules =
-  'tactpin engine vault pages hook-routes inbox upgrade queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
+  'tactpin engine vault pages hook-routes dispatch live brief align inbox upgrade queue library coverage transfer connectors loop stdio adapter projects records routing identity delivery evaluate'
     .split(' ')
     .map((n) => n + '.mjs');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -114,16 +114,52 @@ function load(root, expected) {
   const hash = sha(raw);
   if (expected && hash !== expected) throw Error('Local ledger changed. Inspect your backup before reconnecting.');
   const s = JSON.parse(raw);
-  const fields = ['works', 'rules', 'tasks', 'events', 'exceptions', 'questions', 'libraries', 'grants', 'dispatches'];
+  const fields = [
+    'works',
+    'rules',
+    'tasks',
+    'events',
+    'exceptions',
+    'questions',
+    'libraries',
+    'grants',
+    'dispatches',
+  ];
   if (
-    ![6, 7, 8].includes(s.schema) ||
+    ![6, 7, 8, 9].includes(s.schema) ||
     !['ko', 'en'].includes(s.lang) ||
     !fields.every((f) => Array.isArray(s[f])) ||
+    (s.schema === 9 &&
+      (!Array.isArray(s.guides) ||
+        !Array.isArray(s.live) ||
+        !s.guides.every(
+          (g) =>
+            validId(g.work) &&
+            Array.isArray(g.items) &&
+            Array.isArray(g.required) &&
+            Array.isArray(g.requiredRules) &&
+            s.works.some((w) => w.id === g.work),
+        ) ||
+        !s.live.every(
+          (d) =>
+            validId(d.work) &&
+            validId(d.id) &&
+            typeof d.title === 'string' &&
+            ['reference', 'choice'].includes(d.kind) &&
+            s.works.some((w) => w.id === d.work),
+        ) ||
+        new Set(s.guides.map((g) => g.work)).size !== s.guides.length ||
+        new Set(s.live.map((d) => d.work + '/' + d.id)).size !== s.live.length)) ||
     !s.works.every((w) => validId(w.id) && typeof w.title === 'string' && typeof w.note === 'string') ||
     new Set(s.works.map((w) => w.id)).size !== s.works.length ||
-    !s.libraries.every(l => validId(l.id) && s.works.some(w => w.id === l.work) &&
-      Array.isArray(l.files) && typeof l.index === 'string') ||
-    new Set(s.libraries.map(l => l.id)).size !== s.libraries.length ||
+    !s.libraries.every(
+      (l) =>
+        validId(l.id) &&
+        s.works.some((w) => w.id === l.work) &&
+        Array.isArray(l.files) &&
+        typeof l.index === 'string',
+    ) ||
+    new Set(s.libraries.map((l) => l.id)).size !== s.libraries.length ||
     !Number.isSafeInteger(s.sequence)
   )
     throw Error('Invalid workspace format.');
@@ -138,10 +174,8 @@ export function current(d) {
   checkRoot(d, meta.root);
   if (!/^[0-9a-f]{64}$/.test(meta.hash)) throw Error('Invalid local registration.');
   const { s } = load(meta.root, meta.hash);
-  if (s.schema !== 8)
-    throw Error(
-      'Use the previous installed CLI on this device or preview upgrade to an unused folder.',
-    );
+  if (s.schema !== 9)
+    throw Error('Use the previous installed CLI on this device or preview upgrade to an unused folder.');
   return {
     root: meta.root,
     state: { ...s, connections: meta.connections, sources: meta.sources ?? [] },
@@ -159,8 +193,7 @@ export function restore(root) {
   }
   for (const m of s.memos ?? []) {
     if (m.imported) continue;
-    if (typeof m.page !== 'string' || !m.page.startsWith('Inbox/'))
-      throw Error('Unexpected memo location.');
+    if (typeof m.page !== 'string' || !m.page.startsWith('Inbox/')) throw Error('Unexpected memo location.');
     read(inside(root, m.page), 512 * 1024);
   }
   for (const l of s.libraries) {
@@ -175,10 +208,16 @@ export function restore(root) {
     hash,
     state: {
       ...s,
-      schema: 8,
+      schema: 9,
+      guides: s.schema === 9 ? s.guides : [],
+      live: s.schema === 9 ? s.live : [],
       memos: s.memos ?? [],
       // Restored legacy notes keep their original layout until explicitly copied.
-      layout: s.layout ?? (s.schema < 8 && s.lang === 'ko' && s.works.some(w => w.note.startsWith('업무/')) ? 'legacy-ko' : 'english'),
+      layout:
+        s.layout ??
+        (s.schema < 8 && s.lang === 'ko' && s.works.some((w) => w.note.startsWith('업무/'))
+          ? 'legacy-ko'
+          : 'english'),
       connections: [],
       exceptions: [],
       routes: {},
@@ -194,8 +233,15 @@ export function locked(d, run) {
   const lock = join(d.device, 'lock');
   try {
     mkdirSync(lock, { mode: 0o700 });
-  } catch {
-    throw Error('Another update is in progress. Retry after it finishes.');
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const held = stat(lock);
+    if (held && !held.isDirectory()) throw error;
+    throw Object.assign(Error('Another update is in progress. Retry after it finishes.'), {
+      code: 'TACTPIN_BUSY',
+      retryable: true,
+      retryAfterMs: 250,
+    });
   }
   try {
     return run();
@@ -241,7 +287,7 @@ export function persist(d, root, state, writes, effect, expected) {
     if ((old === null ? null : sha(old)) !== expected) throw Error('Workspace changed during update.');
     for (const w of writes) save(inside(root, w.key), w.body, w.old);
     if (effect) undo.push(effect());
-    const { connections, sources, ...portable } = state;
+    const { connections, sources, readings, ...portable } = state;
     const raw = JSON.stringify(portable) + '\n';
     if (Buffer.byteLength(raw) > 128 * 1024 * 1024)
       throw Error('Workspace size limit reached. Archive older work before continuing.');

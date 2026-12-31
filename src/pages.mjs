@@ -251,6 +251,24 @@ export function buildPages(state, root, writes, newIds = []) {
       '',
       say('연결 ' + count + '개 · 기준 ' + rules.length + '개', 'Connections ' + count + ' · rules ' + rules.length),
     );
+    const blocks=(state.live ?? []).filter(d=>d.work===w.id);
+    if (blocks.length) index.push('', '**'+say('저장 후 공유하는 구간', 'Shared on the next read')+'**', '',
+      ...blocks.map(d=>'- '+link(d.title,w.note)+' · `'+d.id+'` · '+
+        (d.kind==='choice' ? say('승인한 선택지', 'Approved choices') : say('참고', 'Reference'))),'');
+    const guide=state.guides?.find(g=>g.work===w.id);
+    if (guide) {
+      index.push('', '**'+say('이 업무에서 열 자료', 'What to open')+'**', '');
+      for (const item of guide.items) {
+        const page=item.live ? (blocks.some(x=>x.id===item.live) && w.note) :
+          state.grants.some(g=>g.work===w.id && g.library===item.library && g.key===item.key) &&
+          state.libraries.find(l=>l.id===item.library)?.files.find(f=>f.key===item.key)?.page;
+        index.push('- '+flat(item.task)+' → '+(page ? link(item.title,page) : say('자료 확인 필요','Review this source')));
+      }
+      for (const text of guide.required) index.push('- '+say('필수', 'Required')+' · '+flat(text));
+      for (const id of guide.requiredRules)
+        index.push('- '+say('필수', 'Required')+' · '+flat(rules.find(r=>r.id===id)?.topic ?? say('확인 전 중지','Paused for review')));
+      index.push('');
+    }
     for (const r of rules) index.push('- ' + flat(r.topic) + ' · v' + r.revision + '  ' + flat(r.text).slice(0, 130));
     const scoped = state.grants.filter(g => g.work === w.id);
     for (const grant of scoped) {

@@ -5,13 +5,15 @@ import { loadState } from './records.mjs';
 import { scanLibrary, transferPlan } from './transfer.mjs';
 import { labels, workBy, addWork } from './pages.mjs';
 import { digest, inside, read, sha, stat } from './vault.mjs';
+import { alignRanges } from './align.mjs';
 import { suspendSources } from './loop.mjs';
 import { overlaps, validId, checkPreference } from './projects.mjs';
 
 function library(state, id, work, shared = false) {
   const ref = state.libraries.find(
     (r) =>
-      r.id === id && (r.work === work || (shared && state.grants.some((g) => g.work === work && g.library === r.id))),
+      r.id === id &&
+      (r.work === work || (shared && state.grants.some((g) => g.work === work && g.library === r.id))),
   );
   if (!ref) throw Error('Unknown library for this work.');
   return ref;
@@ -48,7 +50,16 @@ export function previewImport(root, state, input, writes, newIds) {
   }
   const ref = stageEdition(root, state, writes, { w, id, targets, scan, plan });
   state.libraries.push(ref);
-  return { plan, library: id, work: w.id, targets, index: ref.index, files: ref.files.length, fingerprint: ref.seen, approved: 0 };
+  return {
+    plan,
+    library: id,
+    work: w.id,
+    targets,
+    index: ref.index,
+    files: ref.files.length,
+    fingerprint: ref.seen,
+    approved: 0,
+  };
 }
 
 // Each edition is self-contained. Relative Markdown links continue to point at
@@ -56,7 +67,8 @@ export function previewImport(root, state, input, writes, newIds) {
 function stageEdition(root, state, writes, { w, id, targets, scan, plan, previous }) {
   const edition = previous ? (previous.edition ?? 1) + 1 : 1;
   const dir = join(labels(state).refs, edition === 1 ? id : id + '.v' + edition);
-  if (stat(inside(root, dir))) throw Error('Existing archive directory. Inspect the destination before continuing.');
+  if (stat(inside(root, dir)))
+    throw Error('Existing archive directory. Inspect the destination before continuing.');
   const keys = new Map(previous?.files.map((f) => [f.path, f.key]));
   let serial = previous?.serial ?? keys.size;
   const names = new Set();
@@ -149,11 +161,14 @@ export function sourcedProposals(state, id, keys) {
       // Older proposals carried only a source label. Identical proposals may
       // also have been made independently by multiple people or tools.
       const labels = [p.source, ...(p.origins ?? []).map((o) => o.source)];
-      if (p.sources?.some((r) => r.library === id && keys.has(r.key)) ||
-          labels.some((label) => {
-            const match = /^([^/]+)\/(\d+)@[a-f0-9]{12}#\d+-\d+$/.exec(label);
-            return match && match[1] === id && keys.has(match[2]);
-          })) touched.add(p.id);
+      if (
+        p.sources?.some((r) => r.library === id && keys.has(r.key)) ||
+        labels.some((label) => {
+          const match = /^([^/]+)\/(\d+)@[a-f0-9]{12}#\d+-\d+$/.exec(label);
+          return match && match[1] === id && keys.has(match[2]);
+        })
+      )
+        touched.add(p.id);
     }
   }
   return touched;
@@ -165,7 +180,9 @@ function compareEdition(ref, scan) {
   const old = new Map(ref.files.map((f) => [f.path, f]));
   const current = new Map(scan.files.map((f) => [f.path, f.hash]));
   const removed = ref.files.filter((f) => !current.has(f.path)).map((f) => f.path);
-  const added = [], changed = [], affected = [];
+  const added = [],
+    changed = [],
+    affected = [];
   for (const [path, hash] of current) {
     if (!old.has(path)) added.push(path);
     else if (old.get(path).hash !== hash) changed.push(path);
@@ -198,23 +215,35 @@ export function previewUpdate(root, state, input, writes) {
   const { scan, plan } = scanOriginal(root, input.from, ref.format);
   const diff = compareEdition(ref, scan);
   const result = {
-    work: ref.work, library: ref.id, edition: ref.edition ?? 1, index: ref.index,
-    ...diff, plan, approved: 0,
+    work: ref.work,
+    library: ref.id,
+    edition: ref.edition ?? 1,
+    index: ref.index,
+    ...diff,
+    plan,
+    approved: 0,
   };
-  if (!diff.added.length && !diff.changed.length && !diff.removed.length)
-    return { ...result, unchanged: true };
+  if (!diff.added.length && !diff.changed.length && !diff.removed.length) return { ...result, unchanged: true };
 
   const pending = new Set([...diff.added, ...diff.changed, ...diff.affected]);
   const invalid = new Set([...pending, ...diff.removed]);
   const old = new Map(ref.files.map((f) => [f.path, f]));
   const keys = new Set(ref.files.filter((f) => invalid.has(f.path)).map((f) => f.key));
-  const changedGrants = (g) => g.library === ref.id && keys.has(g.key);
-  const grants = state.grants.filter(changedGrants).map((g) => {
-    const f = ref.files.find((f) => f.key === g.key);
-    return { ...g, path: f.path, ...readGrant(checked(root, f), f, g) };
-  });
+  const retained = new Set();
+  const changedGrants = (g) => g.library === ref.id && keys.has(g.key) && !retained.has(g);
+  const withdrawn = new Map(
+    state.grants.filter(changedGrants).map((g) => {
+      const f = ref.files.find((f) => f.key === g.key);
+      return [g, { ...g, path: f.path, ...readGrant(checked(root, f), f, g) }];
+    }),
+  );
   const next = stageEdition(root, state, writes, {
-    w: workBy(state, ref.work), id: ref.id, targets: ref.targets, scan, plan, previous: ref,
+    w: workBy(state, ref.work),
+    id: ref.id,
+    targets: ref.targets,
+    scan,
+    plan,
+    previous: ref,
   });
   for (const f of next.files) {
     const previous = old.get(f.path);
@@ -225,27 +254,108 @@ export function previewUpdate(root, state, input, writes) {
       // Preserve prior placement as a hint only. Line numbers, holds and
       // evidence are tied to the old digest and must be reviewed afresh.
       Object.assign(f, {
-        target: previous?.target ?? f.target, related: previous?.related ?? [],
-        mode: 'candidate', pendingReview: true, reviewedEdition: next.edition,
+        target: previous?.target ?? f.target,
+        related: previous?.related ?? [],
+        mode: 'candidate',
+        pendingReview: true,
+        reviewedEdition: next.edition,
         reason: state.lang === 'ko' ? '새 판 검토 대기' : 'Review this edition before sharing.',
-        reviews: [], holds: [],
+        reviews: [],
+        holds: [],
       });
       const priorHolds = [
-        ...(previous?.priorHolds ?? []), ...(previous?.holds ?? []),
+        ...(previous?.priorHolds ?? []),
+        ...(previous?.holds ?? []),
         ...(previous?.reviews ?? []).filter((r) => r.action === 'hold'),
       ];
       if (priorHolds.length) f.priorHolds = priorHolds;
     }
   }
+  const stale = sourcedProposals(state, ref.id, keys);
+  const preserved = [];
+  const bodies = new Map(scan.files.map((row) => [row.path, row.text]));
+  const affected = new Set(diff.affected);
+  for (const f of next.files) {
+    const prev = old.get(f.path);
+    // A hold, mask, dependency or ambiguous match requires fresh review.
+    // Keep changes to the rest of the page private until the owner reviews it.
+    if (
+      !f.pendingReview ||
+      !prev ||
+      affected.has(f.path) ||
+      prev.kind !== f.kind ||
+      prev.reviews?.length ||
+      prev.holds?.length ||
+      prev.priorHolds?.length ||
+      (prev.mode && !['decision', 'reference', 'procedure'].includes(prev.mode) && !prev.carried)
+    )
+      continue;
+    const before = checked(root, prev),
+      after = bodies.get(f.path);
+    const carry = { grants: [], rules: [] };
+    for (const [g, approved] of withdrawn) {
+      if (g.key !== f.key) continue;
+      const ranges = alignRanges(before, after, approved.ranges);
+      if (!ranges) continue;
+      let rendered;
+      try {
+        rendered = renderRanges(after, retainedPage(f, g.work), g.work, ranges);
+      } catch {
+        continue;
+      } // A legacy selection may now need a fresh review.
+      if (digest(rendered.passages) !== digest(approved.passages)) continue;
+      const value = {
+        library: g.library,
+        key: g.key,
+        work: g.work,
+        ranges,
+        hash: rendered.hash,
+        deliveryHash: g.deliveryHash ?? g.hash,
+      };
+      for (const oldKey of Object.keys(g)) delete g[oldKey];
+      Object.assign(g, value);
+      retained.add(g);
+      carry.grants.push({ work: g.work, hash: g.hash, ranges });
+    }
+    for (const rule of state.rules) {
+      if (!rule.active || !stale.has(rule.proposal)) continue;
+      const p = state.questions.find((q) => q.id === rule.question)?.proposals.find((o) => o.id === rule.proposal);
+      if (p?.sources?.length !== 1) continue;
+      const source = p.sources[0];
+      if (source.library !== ref.id || source.key !== f.key) continue;
+      const [aligned] = alignRanges(before, after, [source]) ?? [];
+      if (!aligned) continue;
+      try {
+        const text = reviewedExcerpt(after, retainedPage(f, rule.works[0]), aligned, rule.works[0]);
+        if (text.normalize().replace(/\r\n?/g, '\n').trim() !== rule.text) continue;
+      } catch {
+        continue;
+      }
+      Object.assign(source, aligned);
+      stale.delete(rule.proposal);
+      carry.rules.push({ id: rule.id, proposal: rule.proposal, works: rule.works, ...aligned });
+    }
+    if (carry.grants.length || carry.rules.length) {
+      f.carried = carry;
+      preserved.push({ key: f.key, path: f.path, ...carry });
+    }
+  }
   state.grants = state.grants.filter((g) => !changedGrants(g));
-  const suspended = { grants, ...suspendSources(state, sourcedProposals(state, ref.id, keys)) };
+  const grants = [...withdrawn].filter(([g]) => !retained.has(g)).map(([, row]) => row);
+  const suspended = { grants, ...suspendSources(state, stale) };
   const { editions = [], ...snapshot } = ref;
   next.editions = [...editions, snapshot];
   next.organized = ref.organized;
   state.libraries[state.libraries.indexOf(ref)] = next;
   return {
-    ...result, previousIndex: ref.index, index: next.index, edition: next.edition, suspended,
-    pending: next.files.filter((f) => f.pendingReview)
+    ...result,
+    previousIndex: ref.index,
+    index: next.index,
+    edition: next.edition,
+    suspended,
+    preserved,
+    pending: next.files
+      .filter((f) => f.pendingReview)
       .map(({ key, path, hash, priorHolds = [] }) => ({ key, path, hash, priorHolds })),
   };
 }
@@ -411,7 +521,8 @@ const machine = (line) =>
 function reviewedExcerpt(body, f, input, target) {
   if (f.pendingReview || f.priorHolds?.length) throw Error('Review this edition before approving a passage.');
   if (!f.mode) return excerpt(body, input);
-  if (['archive', 'private', 'candidate', 'case'].includes(f.mode)) throw Error('This page is for local review only.');
+  if (['archive', 'private', 'candidate', 'case'].includes(f.mode))
+    throw Error('This page is for local review only.');
   if (![f.target, ...f.related].includes(target)) throw Error('Choose one of the reviewed work scopes.');
   const { first, last } = input;
   if (!Number.isInteger(first) || !Number.isInteger(last)) throw Error('Select specific reviewed lines.');
@@ -449,7 +560,37 @@ function renderRanges(body, f, work, ranges) {
   return { passages, text: passages.join('\n\n…\n\n'), hash };
 }
 
+function retainedPage(f, work) {
+  return { ...f, pendingReview: false, mode: 'reference', target: work, related: [], holds: [], reviews: [] };
+}
+
+// Only the exact previously published grants may be read while the new
+// material waits for classification. This path is never used for adoption.
+function grantPage(f, grant) {
+  if (!f.pendingReview || !grant) return f;
+  const saved = f.carried?.grants.find((g) => g.work === grant.work);
+  if (!saved || saved.hash !== grant.hash || digest(saved.ranges) !== digest(grant.ranges) || f.priorHolds?.length)
+    throw Error('Review the changed source before delivery.');
+  return retainedPage(f, grant.work);
+}
+
+export function checkCarried(root, state, library, f) {
+  if (!f.carried) return;
+  const body = checked(root, f);
+  for (const g of state.grants.filter((g) => g.library === library && g.key === f.key)) readGrant(body, f, g);
+  for (const row of f.carried.rules) {
+    const rule = state.rules.find((r) => r.id === row.id && r.active && r.proposal === row.proposal);
+    if (!rule) continue;
+    for (const work of rule.works) {
+      const text = reviewedExcerpt(body, f, row, work).normalize().replace(/\r\n?/g, '\n').trim();
+      if (text !== rule.text) throw Error('Revisit the retained decision before changing its scope.');
+    }
+  }
+  delete f.carried;
+}
+
 function readGrant(body, f, grant) {
+  f = grantPage(f, grant);
   if (!Object.hasOwn(grant, 'ranges')) {
     // Restore a single-passage grant from a previous release.
     const text = reviewedExcerpt(body, f, grant, grant.work);
@@ -508,15 +649,20 @@ export function publish(root, state, input) {
     ranges.push({ first, last });
     ranges.sort((a, b) => a.first - b.first);
   }
-  const rendered = renderRanges(body, f, key.work, ranges);
+  const rendered = renderRanges(body, revoke ? grantPage(f, prior) : f, key.work, ranges);
   const grant = { ...key, ranges, hash: rendered.hash };
+  if (revoke && f.carried) {
+    const stored = f.carried.grants.find((g) => g.work === key.work);
+    if (stored) Object.assign(stored, { ranges, hash: grant.hash });
+  }
+  if (prior && grant.hash === prior.hash && prior.deliveryHash) grant.deliveryHash = prior.deliveryHash;
   if (!prior) state.grants.push(grant);
   else state.grants[pos] = grant;
   return {
     ...key,
     ...rendered,
     ranges,
-    replaces: replace ? prior ?? null : null,
+    replaces: replace ? (prior ?? null) : null,
     ...(revoke ? { revoked: true, removed: { first, last } } : {}),
     scope: 'reference-only',
   };

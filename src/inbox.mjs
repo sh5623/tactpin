@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { audit } from './library.mjs';
 import { operate } from './loop.mjs';
 import { workBy } from './pages.mjs';
+import { plainFile } from './projects.mjs';
 import { scanLibrary, secretsIn } from './transfer.mjs';
-import { digest, inside, read, sha, stat } from './vault.mjs';
+import { digest, inside, locked, read, sha, stat } from './vault.mjs';
 
 const day = 86400000;
 const normalized = (value) => value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
@@ -20,20 +21,73 @@ function clean(value, limit, multiline = false) {
   return value.trim().normalize().replace(/\r\n?/g, '\n');
 }
 
+// Wait only for contention while entering the device lock. An exception after
+// entry may follow a completed write, so never replay the callback here.
+export function withCaptureLock(device, run) {
+  const deadline = performance.now() + 2000;
+  let delay = 4, wait;
+  for (;;) {
+    let entered = false;
+    try {
+      return locked(device, () => {
+        entered = true;
+        return run();
+      });
+    } catch (e) {
+      if (entered || e.code !== 'TACTPIN_BUSY') throw e;
+      const left = deadline - performance.now();
+      if (left <= 0) throw Object.assign(e, { retryable: true, retryAfterMs: 250 });
+      // The engine is synchronous. Let other writers finish; jitter keeps
+      // simultaneous processes from retrying on the same tick.
+      wait ??= new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(wait, 0, 0, Math.min(left, delay * (1 + Math.random())));
+      delay = Math.min(delay * 2, 64);
+    }
+  }
+}
+
+function captureKey(work, input) {
+  if (input.requestId === undefined) return null;
+  if (typeof input.requestId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.requestId))
+    throw Error('Use a short, opaque request ID.');
+  // Store only digests of the receipt identity and memo content.
+  return {
+    request: digest([work, input.by ?? null, input.generation ?? null, input.requestId]),
+    payload: digest([input.text, input.topic, input.source]),
+  };
+}
+
 export function capture(root, state, input, writes) {
+  if (input.retain !== undefined) throw Error('Capture does not accept retain.');
   const work = workBy(state, input.work).id;
   const text = clean(input.text, 16384, true);
+  const topic = input.topic === undefined ? undefined : clean(input.topic, 180);
+  const source = input.source === undefined ? undefined : clean(input.source, 512);
+  const key = captureKey(work, input);
+  const records = (state.memos ??= []);
+  const prior = key && records.find((m) => m.request === key.request);
+  const status = 'pending';
+  if (prior) {
+    if (prior.payload !== key.payload)
+      throw Object.assign(Error('Request ID already used with different memo content.'), {
+        code: 'CAPTURE_ID_CONFLICT', retryable: false,
+      });
+    // Reuse the original receipt even after edits or owner triage. Never
+    // overwrite a hand edit, reopen a review or resurrect a missing file.
+    if (!prior.page.startsWith('Inbox/' + work + '/') || !plainFile(inside(root, prior.page)))
+      throw Error('The original memo is unavailable. Review the inbox before retrying.');
+    return { work, memo: prior.id, page: prior.page, status, duplicate: true };
+  }
   const id = randomUUID(), createdAt = new Date().toISOString();
   const page = 'Inbox/' + work + '/' + createdAt.slice(0, 10) + '-' + id + '.md';
   const lines = ['---', 'work_id: ' + work, 'created: ' + createdAt];
-  if (input.topic !== undefined) lines.push('topic: ' + JSON.stringify(clean(input.topic, 180)));
-  if (input.source !== undefined) lines.push('source: ' + JSON.stringify(clean(input.source, 512)));
+  if (topic !== undefined) lines.push('topic: ' + JSON.stringify(topic));
+  if (source !== undefined) lines.push('source: ' + JSON.stringify(source));
   const body = [...lines, '---', '', text, ''].join('\n');
   if (stat(inside(root, page))) throw Error('Memo path occupied. Retry capture.');
   writes.push({ key: page, body, old: null });
-  const status = 'pending';
-  (state.memos ??= []).push({ id, work, page, hash: sha(body), by: input.by ?? null, createdAt, status });
-  return { work, memo: id, page, status };
+  records.push({ id, work, page, hash: sha(body), by: input.by ?? null, createdAt, status, ...key });
+  return { work, memo: id, page, status, ...(key && { duplicate: false }) };
 }
 
 // Parse only our plain metadata. A file cannot assert who captured it or

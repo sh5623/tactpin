@@ -9,6 +9,8 @@ const workFor = (c, path) => c.projectWorks === undefined ? c.works[0] : c.proje
 
 export function validateRoutes(c, absolute) {
   const { projects, works, projectWorks: map, pluginRoots = [], linkedWorktrees = false } = c;
+  if (c.sharedLauncher !== undefined && typeof c.sharedLauncher !== 'boolean')
+    throw Error('Choose true or false for sharedLauncher.');
   if (new Set(projects).size !== projects.length ||
       typeof linkedWorktrees !== 'boolean' ||
       (map === undefined ? works.length !== 1 :
@@ -82,8 +84,14 @@ export function checkBindings(c, directory) {
   for (const [n, row] of stores.entries()) {
     if (row.path !== c.pluginRoots[n] || directory(row.path) !== row.identity) return false;
   }
-  return routes.every((row, n) => row.project === c.projects[n] && row.work === workFor(c, row.project) &&
-    (c.linkedWorktrees ? checkTree(row.project, routes, directory) === row : !row.common));
+  // The registration is common to the profile. Individual checkouts may
+  // move, disappear or acquire a competing hook independently.
+  return routes.every((row, n) => row.project === c.projects[n] && row.work === workFor(c, row.project));
+}
+
+export function checkProjectBinding(c, index, directory) {
+  const row = c.anchor.routes[index];
+  return c.linkedWorktrees ? checkTree(row.project, [row], directory) === row : !row.common;
 }
 
 export function hookRoute(c, cwd, directory) {

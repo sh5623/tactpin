@@ -1,10 +1,10 @@
-# Install Tactpin 0.7.0
+# Install Tactpin 0.8.0
 
-Use a reviewed **complete local package**, Node.js 20+ on macOS or Linux, and a private directory on one local device. Preserve the user's current directory. When given only a link, ask what they want to do. Verify that `--version` reports `0.7.0` before making changes. Keep the supplied local version throughout setup. [0.5 recovery and uninstall](INSTALL-0.5.md) use the old entry point. [한국어 이전 안내](docs/personal.ko.md)
+Use a reviewed **complete local package**, Node.js 20+ on macOS or Linux, and a private directory on one local device. Preserve the user's current directory. When given only a link, ask what they want to do. Verify that `--version` reports `0.8.0` before making changes. Keep the supplied local version throughout setup. [0.5 recovery and uninstall](INSTALL-0.5.md) use the old entry point. [한국어 이전 안내](docs/personal.ko.md)
 
 ## Pick one entry point
 
-Download [Tactpin v0.7.0](https://github.com/sh5623/tactpin/releases/tag/v0.7.0) or check out the `v0.7.0` tag. For a ZIP, compare its SHA-256 digest with [the checksums](https://github.com/sh5623/tactpin/releases/download/v0.7.0/SHA256SUMS.txt) before extracting it. Keep the whole folder together.
+Start with the supplied local 0.8.0 files. If you received a ZIP and a matching checksum file, verify the ZIP before extraction. Keep the whole package together. An earlier public download can install a different engine.
 
 - Local package. From the unpacked source or skill directory, set `engine="$PWD/src/tactpin.mjs"`. From another working directory, use the equivalent absolute path. For a local marketplace ZIP the engine is under `plugins/tactpin/src/tactpin.mjs`. The root skill or [plugin skill](skills/tactpin/SKILL.md) guides the conversation.
 - Local plugin. Give the host the unpacked **marketplace** directory. In Codex CLI use `codex plugin marketplace add /absolute/path/to/marketplace` and `codex plugin add tactpin@tactpin-local`. In Claude Code use `/plugin marketplace add /absolute/path/to/marketplace` then `/plugin install tactpin@tactpin-local`. The package includes both manifests. Start a fresh conversation, invoke Tactpin, and name one job.
@@ -14,7 +14,7 @@ Loading the plugin exposes onboarding. It does not grant access to other profile
 
 ## First job
 
-Check for an existing device registration first. [Upgrade 0.6](#upgrade-from-06) separately. For a new workspace, ask what work to start with. Use the owner's language, a readable title and a stable ASCII ID. The owner can choose an unused absolute folder with `root`. The parent must exist outside Git. With no bot, the current host gets a manual connection. Request a host skill or hook explicitly if needed.
+Check for an existing device registration first. [Upgrade an existing 0.6 or 0.7 workspace](#upgrade-from-06-or-07) separately. For a new workspace, ask what work to start with. Use the owner's language, a readable title and a stable ASCII ID. The owner can choose an unused absolute folder with `root`. The parent must exist outside Git. With no bot, the current host gets a manual connection. Request a host skill or hook explicitly if needed.
 
 ```sh
 node "$engine" --version
@@ -23,19 +23,19 @@ printf '%s\n' '{"work":"weekly","title":"Weekly report","id":"writer","host":"cl
 
 Before confirming a preview, show the owner the full effect, including files, connection, destination, roles and any content to publish. On approval, repeat the same JSON in the same field order with the returned `confirm` field added. A stale token means review again. Do not auto-confirm, store tokens in a script, or treat a bot's reply as permission. Local confirmation protects the plan from drift. Any program running as the owner could invoke the owner CLI, so it is not an access boundary between untrusted processes.
 
-The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.7.0/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
+The applied response supplies `root`, `runtime`, and `connection`. Open `Start.md` and the first work note. Keep the installed runtime even if the download is removed. Set `engine` to the returned path for all further commands. The default is `$HOME/.local/share/tactpin/releases/0.8.0/tactpin.mjs`. Run `node "$engine" status` with empty JSON to recover local receipts. Never paste device receipts into a repository.
 
 Tactpin creates `Start.md`, `Work/` and `Inbox/`. `Sources/`, `Records/` and `Shared/` appear as you import documents, review decisions or share rules. Managed folders use English names in both language modes. Use an English `group` when you want an exact group folder name. Common Korean group names map to English equivalents. Other custom names can produce a stable `Group-…` folder. Titles and source paths keep their original spelling.
 
-## Upgrade from 0.6
+## Upgrade from 0.6 or 0.7
 
-Use `upgrade` on the **new package** with an intact 0.6.0 or 0.6.1 folder in `from` and an unused, separate directory in `root`. The destination parent must exist. Include the hidden ledger in your backup. For a rehearsal use an isolated home with no registration and a private copy of the whole old folder.
+Use `upgrade` on the **new package** with an intact 0.6 or 0.7 folder in `from` and an unused, separate directory in `root`. The destination parent must exist. Include the hidden ledger in your backup. For a rehearsal use an isolated home with no registration and a private copy of the whole old folder.
 
 ```json
 {"from":"/absolute/previous-folder","root":"/absolute/new-folder"}
 ```
 
-Review the file list, approved passages, active rules and registration change. After owner confirmation, Tactpin copies registered work notes and imported libraries, builds English folders and regenerates the views. The original folder stays intact. Other personal files and edits to generated views remain in that folder. Check custom links and move any extra notes deliberately.
+Review the file list, approved passages, active rules and registration change. After owner confirmation, Tactpin copies registered work notes and every archived library edition, builds English folders and regenerates the views. From 0.7 it also copies visible Markdown memos in `Inbox/`, including handwritten ones. Generated pages such as `Inbox/README.md` are rebuilt. The original folder stays intact. Other personal files and edits to generated views remain in that folder. Check custom links and move any extra notes deliberately.
 
 On the original device this operation replaces its active registration. It requires a matching source, only local manual connections and no trusted observation feeds. Review the private registration backup path in the preview. For other setups keep the old host running and use an isolated home for the copy, or disconnect with the previous CLI after approval. The new copy starts without host connections, queue routes or observation permissions. Reconnect the chosen hosts explicitly. Use `restore` for a full-folder recovery preserving its layout. Use [0.5 recovery](INSTALL-0.5.md) and the `legacy` workflow below for an earlier device.
 
@@ -67,7 +67,7 @@ Use `direct` when the host's automatic selection is unsuitable. New bots support
 
 ### Route several projects through one hook
 
-Create both work IDs first. Register one profile hook with `connect`, then repeat for each additional profile using a distinct ID and path. Use a Claude or Codex profile directory outside Git. The following example enables two optional features. Omit both unless the owner needs them and approves their scope.
+Create both work IDs first. Register one profile hook with `connect`, then repeat for each additional profile using a distinct ID and path. Use a Claude or Codex profile directory outside Git. The following example uses a synchronized Claude profile, a shared plugin cache and linked worktrees. Omit options you do not need. Explain the scope and get approval before enabling them.
 
 ```json
 {
@@ -79,6 +79,7 @@ Create both work IDs first. Register one profile hook with `connect`, then repea
   "works": ["weekly", "orders"],
   "projects": ["/absolute/reports", "/absolute/shop"],
   "projectWorks": {"/absolute/reports": "weekly", "/absolute/shop": "orders"},
+  "sharedLauncher": true,
   "linkedWorktrees": true,
   "pluginRoots": ["/absolute/shared/plugins"]
 }
@@ -87,15 +88,51 @@ Create both work IDs first. Register one profile hook with `connect`, then repea
 - List 1–32 distinct trusted project directories. `projectWorks` maps every path exactly once and must cover every enrolled work. For one work the map is optional. A project name or Git remote alone cannot select a work.
 - `linkedWorktrees:true` includes verified linked checkouts for those Git roots, including future ones. Register each common Git directory once. Use it only if all linked checkouts are trusted. Without it, only the selected directories and their ordinary subfolders qualify.
 - Claude profiles can share a plugin cache. In `pluginRoots` list the exact, owner-controlled real directories behind the shared `plugins` aliases, up to 16. Supply absolute, canonical paths. A nested symlink, unreviewed location or conflicting startup provider can still block delivery. Do not point this option at an entire home or grant write access to others.
-- Keep the existing provider while trying manual delivery. After approval, pause competing startup delivery for the selected scope and preview the hook. Review all routes, profile settings and backups. A conflict at an enrolled root can silence the profile hook. Test each root, a subfolder, a linked checkout if enabled and an unrelated clone with the same name. Only the intended work should appear, once. A brief above 3,000 UTF-8 bytes including the header produces a short retrieval notice. Fetch `context` before work.
-- To change the map, preview disconnection and reenrollment of the one profile hook. Retest every project sharing it. To roll back, remove the new connection and restore the previous provider after verifying the settings.
+- When a host such as Orca copies settings between profiles, use `sharedLauncher:true` on the default and each intended managed profile. A shared command finds the active profile at runtime. Register each one explicitly. Copying the command alone grants nothing. Follow [shared launcher setup and recovery](docs/routing8.md).
+- Keep the existing provider while trying manual delivery. Pause competing startup delivery only after the owner approves the cutover. Test each root, subfolder, authorized worktree and an unrelated clone with the same name. A local conflict or moved project can block its route while another project continues. A broken profile or missing launcher can block the profile.
+- After a settings sync, restart or account switch, use the owner command `probe` with `{"id":"development","cwd":"/absolute/shop"}`. Inspect `routes` and `checkout` for the specific directory, then `works` for revision, brief size, omissions and last output. A recorded emission only confirms the hook produced text. Compare the revision actually received in a fresh session and acknowledge it separately.
+- To change the project map, preview disconnection and reenrollment. Retest all registered projects on that profile. To roll back, remove the new registration and verify the relevant settings before restoring the prior provider. A copied launcher can remain dormant after disconnection.
+
+## Edit selected knowledge
+
+For values that change often, preview the owner action `live`. It can append a marked block to the work note or bind a reviewed range. The following example adds a block to the first work.
+
+```json
+{"work":"weekly","id":"schedule","title":"Review meeting","kind":"reference","text":"Meet on Tuesday."}
+```
+
+Confirm only after checking the exact selection and recipients. Future edits **inside that block** are visible to the work's connections on their next read. The rest of the note stays private. A `reference` is evidence. For a fixed set of options, register a `choice` with the exact permitted values, wording and checks. Never infer an owner correction from an ordinary file edit. See [live knowledge](docs/live.md).
+
+Use `context` before a task and again after a relevant change. Check the returned revision. An already-open conversation keeps the older message until the host fetches fresh context. To read an approved block through `sources`, use `{"work":"weekly","library":"@live","key":"schedule"}` with the receiving connection.
+
+## Put prerequisites in the startup brief
+
+Preview the owner action `guide` **after** registering the block above. Each guide replaces that work's previous guide. Preserve any conditions and task entries the owner still needs.
+
+```json
+{
+  "work":"weekly",
+  "required":["When two records disagree, show both statuses and their actual check times."],
+  "items":[{"task":"Plan a review","title":"Meeting schedule","live":"schedule"}]
+}
+```
+
+Keep blocking prerequisites in `required` or name active rules by ID in `requiredRules`. Link tasks to live blocks or published excerpts by title. A startup brief is limited to 3,000 UTF-8 bytes. Check omission counts and retrieve the full context before acting on a shortened brief. Stop when a required condition is unavailable. See [navigation, retrieval and size checks](docs/brief.md). Verify the answer even when the agent read the right document.
 
 ## Share a correction
 
 Run `node "$engine" ACTION` with JSON on stdin. Include `work` on every work request. A tool acting as a connection also includes its `by` ID and current `generation`. Owner actions omit both. Examples show only additional fields.
 
+For the owner's **exact recurring correction to one work**, preview `correct` and check the scope and previous value before confirmation. This records the decision without creating a second interview. Use only the owner's own instruction. Never treat an agent suggestion, a quote or a queue response as a direct correction.
+
+```json
+{"work":"weekly","topic":"Report order","text":"Put failed orders first.","checks":{"before":[["Failed orders","Slow searches"]]}}
+```
+
+Review shared rules, open questions and any prior checks separately. Use the proposal flow for competing options, shared decisions or a one-time exception.
+
 1. Fetch `context`. Send `ack` with the returned `revision` to record receipt. Use `sources` with a listed `library` and `key` to read an approved reference. Acknowledging receipt is separate from checking the result.
-2. Submit `propose` with `{"topic":"priority","text":"Show order failures first","checks":{"before":[["Order failures","Search delays"]]},"source":"owner feedback"}`. Keep topic names stable. For an edited note, the owner can use `note` with topic, first and last line numbers. The default kind is decision. A fact requires source and a future ISO UTC expiry.
+2. Submit `propose` with `{"topic":"priority","text":"Show order failures first","checks":{"before":[["Order failures","Search delays"]]},"source":"owner feedback"}`. Keep topic names stable. For an edited note, the owner can use `note` with topic, first and last line numbers. If the selected note text changes before resolution, review it and prepare a fresh proposal. The default kind is decision. A fact requires source and a future ISO UTC expiry.
 3. Review `questions`. The owner previews `resolve` with question ID, proposal ID and choice. Choose `always` to keep it, `once` with a target connection ID for a single explicit handoff, or `keep` to decline. To share an ongoing rule, enumerate every work in `works`. Check the selected text and checks then confirm. A one-off receipt supplies an exception ID.
 4. Run `delegate` with `{"to":"writer","task":"Report 7 search delays and 2 order failures"}`. Pass the last context revision as `observed` to reject stale work. Supply `once` for an exception or `proposals` for a provisional draft. An owner may opt in to retaining the answer with `retain:true` after preview. Give the returned `prompt` to the authorised worker. Tactpin does not start the model.
 5. Run `verify` with the returned task ID and exact output. Check facts separately. Keep stale, unchecked and provisional outcomes out of success claims. If the decision changes, use the same output again for a recheck marked `needs-evidence`. Without retention the ledger only has its digest.
@@ -103,7 +140,13 @@ Run `node "$engine" ACTION` with JSON on stdin. Include `work` on every work req
 
 ## Collect notes and review the week
 
-Use `capture` for a private observation. The owner or a connection with `propose` can submit `{"work":"weekly","topic":"Order","text":"Action items were hard to find."}`. Connections also supply `by` and `generation`. This writes a Markdown note immediately under `Inbox/weekly/` and opens no question.
+Use `capture` for a private observation. The owner or a connection with `propose` can submit the following request. A CLI connection also supplies `by` and `generation`. The saved memo appears in `Inbox/weekly/` without opening an interview.
+
+```json
+{"work":"weekly","requestId":"review-42:1","topic":"Order","text":"Action items were hard to find."}
+```
+
+Use a new `requestId` for each observation. Keep the payload in the sender's private outbox until it receives a receipt. A busy writer retries lock acquisition for up to two seconds. If the CLI or MCP returns `TACTPIN_BUSY` and `retryable:true`, honor `retryAfterMs` and resubmit the same work, connection generation, request ID and content. The same keyed request returns the original receipt with `duplicate:true`. Investigate `CAPTURE_ID_CONFLICT` before any retry. Without an ID, a second request can create another memo. See [concurrent capture](docs/inbox.md#concurrent-workers-and-retries).
 
 Run owner-only `weekly` with `{}` or `{"work":"weekly"}` to see memo IDs, possible conflicts, links, review dates, missing checks and outcomes. Preview `triage` with `work`, `memo` and `choice` of `held`, `reviewed`, `archive` or `propose`. For the last choice supply a proposed `text` and a `topic` if the native memo has none. A separate `resolve` controls adoption. Imported inbox items retain their source restrictions. See [weekly review](docs/inbox.md) for the full flow. No scheduler is installed.
 
@@ -125,6 +168,8 @@ Use Node as the command and the following arguments in a trusted client's local 
 ["/absolute/path/to/tactpin.mjs","mcp","CONNECTION_ID","GENERATION"]
 ```
 
+For a hook-bound connection, start the server in the actual registered checkout or authorized worktree with the matching host profile. A tool cannot switch to a different project by changing `work` in its request. For a host that starts MCP elsewhere, give it a separate manual connection restricted to **one work**. A non-hook connection with multiple works cannot run MCP tools. Keep its generation in private client settings. Test access to the intended work and check that a different work is refused.
+
 The connection provides `tactpin_context`, `tactpin_ack`, `tactpin_sources`, `tactpin_propose`, `tactpin_capture`, `tactpin_delegate`, `tactpin_verify` and `tactpin_health`. Each call rechecks the registration and work. No owner operations are exposed. Manual tools without a live integration can receive a reviewed excerpt explicitly. Never claim automatic synchronization for manual handoffs.
 
 ## Import, recovery and removal
@@ -145,7 +190,7 @@ Submit `organize` with work, library, works and entries on stdin. Each new work 
 
 Choose reference, decision or procedure for reviewable excerpts. Candidate, private, archive and case (lowercase in JSON) remain owner-only. Entries with local-path, large-page or check-evidence findings require reviews with reason, action and note. Choose mask or example for paths, segment for length and supported for corroboration. A hold works for any of the three. Use a different page's path, hash and line in evidence for corroboration. Add holds with first, last, note and optional evidence for conflicting passages. Machine-specific paths cannot be exempted as examples. Oversized lines, held ranges and passages over 3,200 bytes cannot be published verbatim.
 
-Show the exact preview before confirmation. Review the generated migration page. Recheck coverage and audit after restoring a private copy. Revoke existing grants and resolve or retire conflicting proposals before reclassification. A previously reviewed source defaults to its assigned work.
+Show the exact preview before confirmation. Review the generated migration page. Recheck coverage and audit after restoring a private copy. Before reclassifying a reviewed page, resolve open decisions and review any active grants or rules that conflict with the proposed scope. A previously reviewed source defaults to its assigned work.
 
 ## Share separate passages
 
@@ -171,7 +216,8 @@ Use `audit` with `from` to compare the source and archive. To preview an `update
 {"work":"weekly","library":"first","from":"/absolute/source"}
 ```
 
-1. Review additions, changes, removals, dependent pages and the proposed withdrawals in `suspended`. Check exclusions carefully before treating missing pages as intentional. Keep the same import format and omit `map`. Never edit an archived source in place.
-2. After approval a changed library gets its own edition. `coverage` lists the current index, earlier editions and pages awaiting review. Unaffected material retains its approvals. Decisions, exceptions, proposals and grants tied to changed evidence can be withdrawn. A new edition never approves its own text.
-3. Preview `organize` with `partial:true` and complete entries for the pending pages you intend to review. Recheck hashes, line numbers, evidence and prior holds. Carry a hold forward or document why it can be lifted in `releaseHolds`. Keep private, case and other withheld pages out of circulation.
-4. Review and republish selected passages. Reapprove any needed instructions via `adopt` and `resolve`. Fetch fresh context, retrieve the references as each recipient, and compare a new handoff. The original folder is only consulted when you explicitly supply it.
+1. Review additions, changes, removals and dependencies. Check exclusions before treating missing pages as intentional. Keep the initial format and omit `map`. Never edit an archived source in place.
+2. Inspect `preserved` and `suspended` in the preview for a changed library. An unchanged, unambiguous selection can retain its approval even if its line numbers moved. For a reference, all selected passages must remain identical, unique, ordered and disjoint. An eligible active decision can keep a single unchanged source excerpt. Changed supporting evidence, holds, a mask or an ambiguous match may require a fresh review. A new edition never approves newly added text.
+3. After confirmation, use `coverage` to see the new index, previous editions and `pendingReview` entries. Preview `organize` with `partial:true` and complete entries for pending pages. Recheck hashes, recipients, evidence and prior holds. Carry a hold forward or document its release in `releaseHolds`. Confirm that any preserved grants still fit the review.
+
+4. Review and republish changed or withdrawn passages only when needed. Apply any revised instructions via `adopt` and `resolve`. Fetch fresh context, retrieve the references as each recipient, and compare a new handoff. The original folder is only consulted when you explicitly supply it.

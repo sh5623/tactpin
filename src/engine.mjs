@@ -1,11 +1,14 @@
-import { capture, weekly, triage } from './inbox.mjs';
+import { readLive, setLive, liveSource } from './live.mjs';
+import { renderBrief, setGuide } from './brief.mjs';
+import { capture, weekly, triage, withCaptureLock } from './inbox.mjs';
 import { prepareUpgrade } from './upgrade.mjs';
 import { configureQueue, syncQueue } from './queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
-import { lstatSync } from 'node:fs';
+import { lstatSync, renameSync, rmSync } from 'node:fs';
 import { validId } from './projects.mjs';
 import {
+  exclusive,
   checkRoot,
   current,
   digest,
@@ -33,7 +36,7 @@ import {
   sources,
 } from './library.mjs';
 import { operate } from './loop.mjs';
-import { hookWork, linkStatus, planLink } from './connectors.mjs';
+import { diagnoseLink, hookWork, linkStatus, planLink } from './connectors.mjs';
 
 const roles = ['read', 'delegate', 'propose', 'verify', 'notify'];
 const rights = {
@@ -61,6 +64,9 @@ const controlled = [
   'import',
   'update',
   'triage',
+  'guide',
+  'live',
+  'correct',
   'legacy',
   'assign',
   'organize',
@@ -71,7 +77,7 @@ const controlled = [
   'feedback',
 ];
 const connection = (s, id) => s.connections.find((c) => c.id === id);
-function allow(d, s, action, i) {
+function allow(d, s, action, i, origin) {
   if (i.by === undefined && i.generation === undefined) return;
   const c = connection(s, i.by);
   if (
@@ -83,7 +89,19 @@ function allow(d, s, action, i) {
     !c.roles.includes(rights[action])
   )
     throw Error('Unregistered, stale or unauthorized connection.');
-  if (!['installed', 'manual'].includes(linkStatus({ ...d, input: c }))) throw Error('Connection link needs review.');
+  if (c.delivery !== 'hook' && !['installed', 'manual'].includes(linkStatus({ ...d, input: c, work: i.work })))
+    throw Error('Connection link needs review.');
+  if (
+    c.delivery === 'hook' &&
+    hookWork({
+      ...d,
+      input: c,
+      event: { cwd: origin?.cwd ?? process.cwd(), hook_event_name: 'SessionStart', source: 'startup' },
+    }) !== i.work
+  )
+    throw Error('Use the registered checkout for this work.');
+  if (origin?.mcp && c.delivery !== 'hook' && c.works.length !== 1)
+    throw Error('Register a single work for this MCP server or bind a routed hook.');
   if (rights[action] === 'notify' && s.routes[i.work] !== i.by)
     throw Error('Only the selected sender can handle these questions.');
 }
@@ -107,7 +125,10 @@ function link(d, root, s, i, remove = false) {
       delivery = i.delivery ?? (mode === 'agent' ? 'manual' : 'skill');
     if (delivery !== 'skill' && (i.description !== undefined || i.invocation !== undefined))
       throw Error('Description and invocation apply only to skill delivery.');
-    if (delivery !== 'hook' && [i.projectWorks, i.linkedWorktrees, i.pluginRoots].some(v => v !== undefined))
+    if (
+      delivery !== 'hook' &&
+      [i.projectWorks, i.linkedWorktrees, i.pluginRoots, i.sharedLauncher].some((v) => v !== undefined)
+    )
       throw Error('Use a hook for project routing options.');
     c = {
       id: i.id,
@@ -122,6 +143,7 @@ function link(d, root, s, i, remove = false) {
       projectWorks: i.projectWorks,
       linkedWorktrees: i.linkedWorktrees,
       pluginRoots: i.pluginRoots,
+      sharedLauncher: i.sharedLauncher,
       description: i.description,
       invocation: i.invocation,
     };
@@ -183,7 +205,9 @@ function observation(s, action, i) {
     return { work, topic, revoked: true };
   }
   const config =
-    action === 'trust' ? { work, topic, file: i.file, field: i.field, unit: i.unit ?? '', ttlHours: i.ttlHours } : old;
+    action === 'trust'
+      ? { work, topic, file: i.file, field: i.field, unit: i.unit ?? '', ttlHours: i.ttlHours }
+      : old;
   if (
     !config ||
     typeof topic !== 'string' ||
@@ -241,7 +265,7 @@ function observation(s, action, i) {
   };
 }
 
-function execute(d, action, i) {
+function execute(d, action, i, origin) {
   const { confirm, ...input } = i;
   const old = current(d);
   let s = old?.state,
@@ -270,14 +294,24 @@ function execute(d, action, i) {
         connections: [],
         hash: expected,
       };
-      review = { ...result, active: s.rules.filter((r) => r.active), references: restoreGrants(root, s) };
+      s.readings = readLive(root, s);
+      review = {
+        ...result,
+        active: s.rules.filter((r) => r.active),
+        references: restoreGrants(root, s),
+        guides: s.guides,
+        liveBindings: s.live,
+        readings: s.readings,
+      };
     } else {
       if (stat(root) || !stat(dirname(root))?.isDirectory())
         throw Error('Choose an unused folder under an existing directory.');
       const lang = input.lang ?? 'en';
       if (!['ko', 'en'].includes(lang)) throw Error('Use ko or en.');
       s = {
-        schema: 8,
+        schema: 9,
+        guides: [],
+        live: [],
         layout: 'english',
         memos: [],
         id: digest([root, lang, input.work, d.home]),
@@ -311,33 +345,76 @@ function execute(d, action, i) {
     }
   } else {
     if (!old) throw Error('Use start first or restore a trusted folder.');
-    allow(d, s, action, input);
+    allow(d, s, action, input, origin);
+    if (action !== 'capture') s.readings = readLive(root, s, input.by ? input.work : undefined);
+    if (action === 'probe') {
+      const c = connection(s, input.id);
+      if (!c || c.delivery !== 'hook') throw Error('Select a registered hook by ID.');
+      const diagnostic = diagnoseLink({ ...d, input: c, cwd: input.cwd });
+      return {
+        id: c.id,
+        ...diagnostic,
+        works: c.works.map((work) => {
+          const ctx = workContext(s, work);
+          return {
+            work,
+            revision: ctx.revision,
+            brief: renderBrief(ctx, s.lang).diagnostics,
+            lastOutput: latestOutput(d, c, work, input.cwd),
+            acknowledged: s.receipts.some(
+              (r) =>
+                r.by === c.id && r.generation === c.generation && r.work === work && r.revision === ctx.revision,
+            ),
+          };
+        }),
+      };
+    }
     if (action === 'status') {
       return {
         version: release,
         runtime: d.runtime,
         root,
         works: s.works,
+        live: s.readings.map(({ text, checks, ...scope }) => scope),
+        guides: s.guides.map((g) => ({
+          work: g.work,
+          items: g.items.length,
+          conditions: g.required.length + g.requiredRules.length,
+        })),
         connections: s.connections.map((c) => ({ ...c, status: linkStatus({ ...d, input: c }) })),
         libraries: s.libraries.map((l) => ({ id: l.id, work: l.work, files: l.files.length })),
         routes: s.routes,
         sequence: s.sequence,
       };
     }
-    if (action === 'weekly') return weekly(root, s, input);
+    if (action === 'weekly') {
+      const report = weekly(root, s, input);
+      for (const r of s.readings.filter((r) => (!input.work || r.work === input.work) && r.unavailable))
+        report.issues.push({ work: r.work, reason: 'unavailable-live-block', id: r.id });
+      for (const c of s.connections.filter(
+        (c) => c.delivery === 'hook' && (!input.work || c.works.includes(input.work)),
+      )) {
+        const { routes } = diagnoseLink({ ...d, input: c, work: input.work });
+        for (const route of routes.filter((r) => r.status !== 'installed'))
+          report.issues.push({ work: route.work, connection: c.id, reason: route.reason ?? 'route-unavailable' });
+      }
+      for (const g of s.guides.filter((g) => !input.work || input.work === g.work)) {
+        const { guide } = workContext(s, g.work);
+        if (guide?.blocked || guide?.missingItems)
+          report.issues.push({
+            work: g.work,
+            reason: 'guide-needs-review',
+            missingItems: guide.missingItems,
+            missingRules: guide.missingRules,
+          });
+      }
+      return report;
+    }
     if (action === 'history') return previous(root, s, input, action);
-    if (action === 'sources') return sources(root, s, input);
+    if (action === 'sources') return input.library === '@live' ? liveSource(s, input) : sources(root, s, input);
     if (action === 'coverage') return coverage(root, s, input);
     if (action === 'audit') return audit(root, s, input);
-    if (action === 'context') {
-      const ctx = operate(s, action, input);
-      return {
-        ...ctx,
-        references: s.grants
-          .filter((g) => g.work === input.work)
-          .map((g) => ({ library: g.library, key: g.key, hash: g.hash, passages: g.ranges?.length ?? 1 })),
-      };
-    }
+    if (action === 'context') return workContext(s, input.work);
     if (action === 'questions') {
       const pending = operate(s, action, input);
       return {
@@ -360,13 +437,17 @@ function execute(d, action, i) {
         );
         return {
           ...row,
-          link: linkStatus({ ...d, input: c }),
+          link: linkStatus({ ...d, input: c, work: input.work }),
+          ...(c.delivery === 'hook' ? { lastOutput: latestOutput(d, c, input.work) } : {}),
           received: !receipt ? 'unknown' : receipt.revision === h.revision ? 'current' : 'stale',
         };
       });
       return h;
     }
-    locate(root, s);
+    if (action !== 'capture') {
+      locate(root, s);
+      if (s.live.length) s.readings = readLive(root, s);
+    }
     switch (action) {
       case 'refresh':
         result = { root };
@@ -405,7 +486,12 @@ function execute(d, action, i) {
         if (!input.by || operate(s, 'context', input).revision !== input.revision)
           throw Error('Fetch the latest context before acknowledging.');
         s.receipts = s.receipts.filter((r) => r.by !== input.by || r.work !== input.work);
-        s.receipts.push({ by: input.by, generation: input.generation, work: input.work, revision: input.revision });
+        s.receipts.push({
+          by: input.by,
+          generation: input.generation,
+          work: input.work,
+          revision: input.revision,
+        });
         result = { received: input.revision };
         break;
       }
@@ -413,8 +499,50 @@ function execute(d, action, i) {
       case 'observe':
         result = observation(s, action, input);
         break;
+      case 'guide':
+        review = result = setGuide(s, input);
+        break;
+      case 'live':
+        review = result = setLive(root, s, input, writes);
+        if (writes.length) {
+          // Include the previewed contents when updating generated indices.
+          s.readings = readLive(root, s).filter((x) => x.work !== input.work || x.id !== input.id);
+          s.readings.push(result.selected);
+        } else s.readings = readLive(root, s);
+        break;
+      case 'correct': {
+        const { work, topic, text, checks } = input;
+        if (typeof topic !== 'string' || topic !== topic.trim().normalize().replace(/\s+/gu, ' '))
+          throw Error('Use the exact visible topic without extra spaces.');
+        if (Object.keys(input).some((k) => !['work', 'topic', 'text', 'checks'].includes(k)))
+          throw Error('An owner correction applies only to this exact work and phrase.');
+        if (s.questions.some((q) => q.work === work && q.status === 'open' && q.topic === topic))
+          throw Error('Resolve the existing question before a direct correction.');
+        const proposal = operate(s, 'propose', { work, topic, text, checks, source: 'Direct owner correction' });
+        const current = s.rules.find((r) => r.id === proposal.rule);
+        if (current && (current.works.length !== 1 || (current.checks && !checks)))
+          throw Error('Review shared decisions and existing checks explicitly.');
+        if (s.questions.find((q) => q.id === proposal.question)?.proposals.length !== 1)
+          throw Error('Use resolve to review this question.');
+        review = {
+          work,
+          topic,
+          text,
+          checks,
+          previous: current?.text ?? null,
+          priorRevision: current?.revision ?? 0,
+        };
+        result = operate(s, 'resolve', {
+          work,
+          question: proposal.question,
+          proposal: proposal.proposal,
+          choice: 'always',
+        });
+        break;
+      }
       case 'capture':
         result = capture(root, s, input, writes);
+        if (result.duplicate) return { ...result, version: release };
         break;
       case 'triage':
         result = triage(root, s, input);
@@ -446,19 +574,42 @@ function execute(d, action, i) {
       case 'adopt': {
         const row = sourceProposal(root, s, input);
         result = { work: row.work, ...operate(s, 'propose', row) };
-        const item = s.questions.find((q) => q.id === result.question).proposals.find((p) => p.id === result.proposal);
+        const item = s.questions
+          .find((q) => q.id === result.question)
+          .proposals.find((p) => p.id === result.proposal);
         const refs = (item.sources ??= []);
-        const ref = { work: input.work, library: input.library, key: input.key, first: input.first, last: input.last };
+        const ref = {
+          work: input.work,
+          library: input.library,
+          key: input.key,
+          first: input.first,
+          last: input.last,
+        };
         if (!refs.some((r) => digest(r) === digest(ref))) refs.push(ref);
         break;
       }
-      case 'note':
-        result = operate(s, 'propose', noteProposal(root, s, input));
+      case 'note': {
+        const row = noteProposal(root, s, input);
+        result = operate(s, 'propose', row);
+        const proposal = s.questions
+          .find((q) => q.id === result.question)
+          .proposals.find((p) => p.id === result.proposal);
+        proposal.noteBinding = { work: input.work, first: input.first, last: input.last };
         break;
+      }
       default:
         if (action === 'resolve') {
           const q = s.questions.find((q) => q.id === input.question && q.work === input.work);
           const selection = q?.proposals.find((p) => p.id === input.proposal);
+          if (input.choice !== 'keep' && selection?.noteBinding) {
+            if (input.works && input.works.some((w) => w !== selection.noteBinding.work))
+              throw Error(
+                'A work note is scoped to the originating work. Review a separate decision for other works.',
+              );
+            const latest = noteProposal(root, s, selection.noteBinding);
+            if (latest.text.normalize().replace(/\r\n?/g, '\n').trim() !== selection.text)
+              throw Error('Work note changed. Create a fresh proposal.');
+          }
           if (input.choice !== 'keep' && selection?.sources) {
             const scopes = input.works ?? [input.work];
             if (!Array.isArray(scopes)) throw Error('Expected a list of work scopes.');
@@ -481,7 +632,7 @@ function execute(d, action, i) {
         if (review) review = structuredClone(review);
         if (action === 'delegate') {
           const dest = connection(s, input.to);
-          if (!dest || !['installed', 'manual'].includes(linkStatus({ ...d, input: dest })))
+          if (!dest || !['installed', 'manual'].includes(linkStatus({ ...d, input: dest, work: input.work })))
             throw Error('Check the delegated connection.');
         }
         result = operate(s, action, input);
@@ -510,25 +661,36 @@ function execute(d, action, i) {
   }
   rt?.apply();
   s.sequence++;
-  const warnings = buildPages(s, root, writes, newIds);
+  const warnings = action === 'capture' ? [] : buildPages(s, root, writes, newIds);
   persist(d, root, s, writes, plan?.apply, expected);
   return { ...result, ...(warnings.length ? { warnings } : {}), version: release };
 }
 
 export function command(home, action, input) {
+  return invoke(home, action, input);
+}
+export function mcpCall(home, id, generation, action, args) {
+  return invoke(home, action, { ...args, by: id, generation }, { mcp: true, cwd: process.cwd() });
+}
+function invoke(home, action, input, origin) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected one JSON object.');
   const d = disk(home);
-  if (['start', 'restore', 'upgrade'].includes(action) && (input.by !== undefined || input.generation !== undefined))
-    throw Error('Local owner required.');
-  if (action === 'upgrade') return input.confirm
-    ? locked(d, () => prepareUpgrade(d, input))
-    : prepareUpgrade(d, input);
   if (
-    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage', 'weekly'].includes(action) ||
+    ['start', 'restore', 'upgrade'].includes(action) &&
+    (input.by !== undefined || input.generation !== undefined)
+  )
+    throw Error('Local owner required.');
+  if (action === 'capture') return withCaptureLock(d, () => execute(d, action, input, origin));
+  if (action === 'upgrade')
+    return input.confirm ? locked(d, () => prepareUpgrade(d, input)) : prepareUpgrade(d, input);
+  if (
+    ['context', 'health', 'questions', 'status', 'sources', 'audit', 'coverage', 'weekly', 'probe'].includes(
+      action,
+    ) ||
     (controlled.includes(action) && !input.confirm)
   )
-    return execute(d, action, input);
-  return locked(d, () => execute(d, action, input));
+    return execute(d, action, input, origin);
+  return locked(d, () => execute(d, action, input, origin));
 }
 
 export function hook(home, id, generation, event) {
@@ -539,16 +701,54 @@ export function hook(home, id, generation, event) {
   if (!c || c.generation !== generation || c.delivery !== 'hook') return {};
   const work = hookWork({ ...d, input: c, event });
   if (!work) return {};
-  const ctx = command(home, 'context', { by: id, generation, work });
-  const header = 'Tactpin · ' + work + ' · ' + ctx.revision + '\nLocal guidance never grants action permissions.\n';
-  const text = header + ctx.text;
-  // Never trade away approved instructions to make room for optional pointers.
-  // The index contains scoped identifiers only. No names, raw paths or draft text.
-  const keys = ctx.references.map(r => r.library + '/' + r.key).join(', ');
-  const hint = keys ? '\nTactpin sources · ' + keys : '';
-  const additionalContext = Buffer.byteLength(text + hint) <= 3000 ? text + hint :
-    Buffer.byteLength(text) <= 3000 ? text :
-    header + 'Read the full guidance before working. Fetch Tactpin context for work "' + work +
-      '" via your registered connection. If unavailable, ask for the current brief.';
+  const ctx = execute(d, 'context', { by: id, generation, work }, { cwd: event.cwd });
+  const { text: additionalContext, diagnostics } = renderBrief(ctx, data.state.lang);
+  const receipt = {
+    work,
+    revision: ctx.revision,
+    at: new Date().toISOString(),
+    event: event.hook_event_name,
+    bytes: diagnostics.bytes,
+    checkout: digest(event.cwd),
+    session: event.session_id ? digest(event.session_id) : null,
+  };
+  try {
+    // Only retain the most recent emitted revision, never the prompt or file paths.
+    const path = outputPath(d, c, work);
+    const tmp = path + '.' + randomUUID();
+    try {
+      exclusive(tmp, JSON.stringify(receipt));
+      renameSync(tmp, path);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  } catch {
+    /* Failure to record diagnostics must not discard guidance. */
+  }
   return { hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } };
+}
+function outputPath(d, c, work) {
+  return join(d.device, 'hook-' + digest([c.id, c.generation, work]) + '.json');
+}
+function latestOutput(d, c, work, cwd) {
+  try {
+    const record = JSON.parse(read(outputPath(d, c, work), 4096));
+    return !cwd || digest(cwd) === record.checkout ? record : null;
+  } catch {
+    return null;
+  }
+}
+function workContext(s, work) {
+  const ctx = operate(s, 'context', { work });
+  return {
+    ...ctx,
+    references: s.grants
+      .filter((g) => g.work === work)
+      .map((g) => ({
+        library: g.library,
+        key: g.key,
+        hash: g.deliveryHash ?? g.hash,
+        passages: g.ranges?.length ?? 1,
+      })),
+  };
 }

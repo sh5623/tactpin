@@ -1,5 +1,5 @@
 // Local owner review. Classifying a document never activates its contents.
-import { audit, sourcedProposals } from './library.mjs';
+import { checkCarried, audit, sourcedProposals } from './library.mjs';
 import { addWork, workBy } from './pages.mjs';
 import { digest, inside, read } from './vault.mjs';
 
@@ -22,6 +22,18 @@ function diagnose(root, state, input) {
   const ref = state.libraries.find((row) => row.id === input.library && row.work === input.work);
   return { report, ref };
 }
+function currentCarry(state, ref, file) {
+  if (!file.carried) return null;
+  const grants = file.carried.grants.filter((row) =>
+    state.grants.some(
+      (g) => g.library === ref.id && g.key === file.key && g.work === row.work && g.hash === row.hash,
+    ),
+  );
+  const rules = file.carried.rules.filter((row) =>
+    state.rules.some((r) => r.active && r.id === row.id && r.proposal === row.proposal),
+  );
+  return grants.length || rules.length ? { grants, rules } : null;
+}
 function summary(state, { report, ref }) {
   const records = ref.files.map((f) => ({
     key: f.key,
@@ -36,6 +48,7 @@ function summary(state, { report, ref }) {
     holds: f.holds ?? [],
     pendingReview: f.pendingReview === true,
     priorHolds: f.priorHolds ?? [],
+    carried: currentCarry(state, ref, f),
     releaseHolds: f.releaseHolds ?? null,
     grants: state.grants.filter((g) => g.library === ref.id && g.key === f.key).map((g) => g.work),
   }));
@@ -60,7 +73,11 @@ function summary(state, { report, ref }) {
     library: ref.id,
     edition: ref.edition ?? 1,
     index: ref.index,
-    previous: (ref.editions ?? []).map((p) => ({ edition: p.edition ?? 1, index: p.index, files: p.files.length })),
+    previous: (ref.editions ?? []).map((p) => ({
+      edition: p.edition ?? 1,
+      index: p.index,
+      files: p.files.length,
+    })),
     pendingReview: records.filter((f) => f.pendingReview).length,
     total: records.length,
     placed,
@@ -116,24 +133,33 @@ export function organize(root, state, input, newIds) {
   const { ref, report } = view;
   if (!report.ok) throw Error('Source or archive changed. Compare with audit before proceeding.');
   const { works = [], entries, partial = false } = input;
-  if (!Array.isArray(entries) || !Array.isArray(works) || typeof partial !== 'boolean' ||
-      (partial ? !entries.length : entries.length !== ref.files.length))
+  if (
+    !Array.isArray(entries) ||
+    !Array.isArray(works) ||
+    typeof partial !== 'boolean' ||
+    (partial ? !entries.length : entries.length !== ref.files.length)
+  )
     throw Error('Review every archived source exactly once or select pending changes.');
   const byPath = new Map(ref.files.map((f) => [f.path, f]));
-  const keys = new Set(entries.map((e) => {
-    const f = byPath.get(e?.path);
-    if (partial && !f?.pendingReview) throw Error('Only pending changes can be organized separately.');
-    return f?.key;
-  }));
-  if (state.grants.some((g) => g.library === ref.id && keys.has(g.key)))
+  const keys = new Set(
+    entries.map((e) => {
+      const f = byPath.get(e?.path);
+      if (partial && !f?.pendingReview) throw Error('Only pending changes can be organized separately.');
+      return f?.key;
+    }),
+  );
+  const fixed = new Set([...keys].filter((key) => !ref.files.find((f) => f.key === key)?.carried));
+  if (state.grants.some((g) => g.library === ref.id && fixed.has(g.key)))
     throw Error('Review and revoke published references for this library before reorganizing it.');
-  const fromLibrary = sourcedProposals(state, ref.id, keys);
+  const fromLibrary = sourcedProposals(state, ref.id, fixed);
   const selected = new Set([
     ...state.rules.filter((r) => r.active).map((r) => r.proposal),
     ...state.exceptions.filter((e) => !e.usedBy).map((e) => e.proposal),
   ]);
   if (
-    state.questions.some((q) => q.proposals.some((p) => (q.status === 'open' || selected.has(p.id)) && fromLibrary.has(p.id)))
+    state.questions.some((q) =>
+      q.proposals.some((p) => (q.status === 'open' || selected.has(p.id)) && fromLibrary.has(p.id)),
+    )
   )
     throw Error('Resolve source proposals and retire active decisions before reclassifying this library.');
   if (new Set(works.map((w) => w.id)).size !== works.length) throw Error('Duplicate work ID.');
@@ -221,10 +247,12 @@ export function organize(root, state, input, newIds) {
     }
     Object.assign(f, { target, related, mode, reason: note(e.reason), reviews: resolved, holds: blocked });
     delete f.pendingReview;
+    checkCarried(root, state, ref.id, f);
   }
   // A prior instruction must not be revived after a change to its sharing policy.
+  const reclassified = sourcedProposals(state, ref.id, keys);
   for (const rule of state.rules)
-    for (const past of rule.history) if (fromLibrary.has(past.proposal)) past.sourceStale = true;
+    for (const past of rule.history) if (reclassified.has(past.proposal)) past.sourceStale = true;
   ref.organized = ref.files.every((f) => f.mode);
   return {
     ...summary(state, view),

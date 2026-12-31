@@ -7,6 +7,7 @@ const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const absolute = x => typeof x === 'string' && isAbsolute(x) && resolve(x) === x && !/[\x00-\x1f\x7f]/.test(x);
 const unsafe = 'Cannot safely inspect the hook configuration';
 const collision = 'Another startup hook may deliver project context';
+const disabled = 'Claude startup hooks are disabled';
 const invalid = () => { throw Error(unsafe); };
 
 // Inspect declarations only. Never evaluate a hook, matcher or plugin script.
@@ -219,11 +220,16 @@ export function inspectRouting({
     const events = agent === 'claude' ? ['SessionStart', 'SubagentStart'] : ['SessionStart'];
     const scan = (hooks, own) => hasConflict(hooks, events, own, markStale);
     const command = adapterCommand({ agent, script, home, profile, local });
+    let hooksDisabled = false;
     function config(label, path, own = false) {
       let enabled = {};
       check(label, () => {
         const data = json(path);
         if (!data) return false;
+        if (agent === 'claude' && label !== 'caller hooks' && Object.hasOwn(data, 'disableAllHooks')) {
+          if (typeof data.disableAllHooks !== 'boolean') invalid();
+          hooksDisabled = data.disableAllHooks;
+        }
         if (agent === 'claude' && Object.hasOwn(data, 'enabledPlugins')) {
           if (!object(data.enabledPlugins)) invalid();
           enabled = data.enabledPlugins;
@@ -251,6 +257,7 @@ export function inspectRouting({
         check('enabled plugins', () => pluginConflict(base, active(user), dir, scan, skillRelease, pluginRoots));
         if (caller) check('caller plugins', () => pluginConflict(dirname(callerProfile), active(caller), dir, scan));
       }
+      if (hooksDisabled) conflicts.push({ source: 'disableAllHooks', reason: disabled });
     } else {
       check('profile config.toml', () => inlineConflict(join(base, 'config.toml'), markStale, skillRelease));
       for (const dir of scopes) {
@@ -266,6 +273,15 @@ export function inspectRouting({
         : ' Review existing hooks or use --delivery manual to keep the current injector.')
     : '';
   return { safe: !conflicts.length, staleTactpin, conflicts, message };
+}
+
+// Stable diagnostics for the per-project probe. Never propagate raw parser
+// exceptions, private paths, or the command strings that triggered a conflict.
+export function routingIssue(result) {
+  if (result.safe) return null;
+  if (result.conflicts.some(c => c.reason === unsafe)) return 'settings-unreadable';
+  if (result.conflicts.some(c => c.reason === disabled)) return 'hooks-disabled';
+  return result.staleTactpin ? 'other-tactpin-hook' : 'hook-conflict';
 }
 
 export function assertRouting(options) {

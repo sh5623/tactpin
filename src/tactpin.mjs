@@ -2,8 +2,8 @@
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync, realpathSync, mkdtempSync, rmSync } from 'node:fs';
-import { command, hook } from './engine.mjs';
-import { serve } from './stdio.mjs';
+import { command, hook, mcpCall } from './engine.mjs';
+import { serve, retryInfo } from './stdio.mjs';
 import { release } from './vault.mjs';
 
 const [action, id, generation, ...rest] = process.argv.slice(2);
@@ -60,13 +60,13 @@ try {
       start:
         'Send {"work":"weekly","title":"Weekly report","host":"claude"} and review the preview. Repeat with its confirm field after approval.',
       commands:
-        'try start restore upgrade work connect disconnect status refresh context ack propose note questions route sync claim delivered release resolve retire delegate verify feedback health capture weekly triage import update audit coverage organize assign publish sources adopt trust observe legacy history reuse',
+        'try start restore upgrade work connect disconnect status probe refresh context ack live guide correct propose note questions route sync claim delivered release resolve retire delegate verify feedback health capture weekly triage import update audit coverage organize assign publish sources adopt trust observe legacy history reuse',
       server: 'node tactpin.mjs mcp ID GENERATION',
     });
   } else if (action === 'mcp' || action === 'hook') {
     if (!id || !generation || rest.length) throw Error('Require the selected connection ID and generation.');
     if (action === 'hook') print(hook(home, id, generation, input()));
-    else await serve((method, args) => command(home, method, { ...args, by: id, generation }), release);
+    else await serve((method, args) => mcpCall(home, id, generation, method, args), release);
   } else {
     if (id !== undefined) throw Error('Supply arguments as a JSON object on stdin.');
     print(command(home, action, input()));
@@ -74,7 +74,7 @@ try {
 } catch (e) {
   if (action === 'hook') print({});
   else {
-    console.error(e.message);
+    console.error(['TACTPIN_BUSY','CAPTURE_ID_CONFLICT'].includes(e.code) ? JSON.stringify(retryInfo(e)) : e.message);
     process.exitCode = 1;
   }
 }
